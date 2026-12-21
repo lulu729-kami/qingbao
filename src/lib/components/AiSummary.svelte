@@ -16,6 +16,7 @@
     FileCode,
     Gauge,
     Github,
+    Globe,
     Layers,
     LoaderCircle,
     MessageSquarePlus,
@@ -425,6 +426,13 @@
 
   let digestState = $state(loadAutoBriefingState());
   let digestViewOpen = $state(false);
+  let last30daysViewOpen = $state(false);
+  let l30dTopic = $state("");
+  let l30dDays = $state(7);
+  let l30dQuick = $state(true);
+  let l30dRunning = $state(false);
+  let l30dError = $state("");
+  let l30dReport = $state(/** @type {any} */ (null));
   let selectedReportId = $state(digestState.reports[0]?.id || "");
   let digestRunning = $state(false);
   let digestProgressChars = $state(0);
@@ -684,6 +692,7 @@
 
   async function runPreset(preset) {
     digestViewOpen = false;
+    last30daysViewOpen = false;
     if (streaming) stopGeneration();
     activePresetId = preset.id;
     const newConv = createConversation(preset.title);
@@ -1112,6 +1121,10 @@
               type: "boolean",
               description: "可选，是否使用快速模式（默认 true，约 15~30 秒返回）。",
             },
+            days: {
+              type: "integer",
+              description: "可选，回溯天数（1~90 天，默认 30，例如 1 表示最近一天，7 表示最近七天）。",
+            },
           },
           required: ["topic"],
         },
@@ -1258,7 +1271,8 @@
       if (!topic) return { error: "缺少调研主题 topic" };
       const sources = typeof args.sources === "string" && args.sources.trim() ? args.sources.trim() : null;
       const quick = typeof args.quick === "boolean" ? args.quick : true;
-      const report = await runLast30DaysResearch(topic, { sources, quick });
+      const days = typeof args.days === "number" && Number.isFinite(args.days) ? Math.max(1, Math.min(90, Math.round(args.days))) : 30;
+      const report = await runLast30DaysResearch(topic, { sources, quick, days });
       const items = [];
       const bySource = report?.items_by_source || {};
       for (const [src, list] of Object.entries(bySource)) {
@@ -1540,6 +1554,7 @@
 
   function startNewConversation() {
     digestViewOpen = false;
+    last30daysViewOpen = false;
     if (streaming) stopGeneration();
     activePresetId = null;
     tokensPerSecond = null;
@@ -1554,11 +1569,60 @@
 
   function switchConversation(id) {
     digestViewOpen = false;
+    last30daysViewOpen = false;
     if (id === activeConvId) return;
     if (streaming) stopGeneration();
     activeConvId = id;
     activePresetId = null;
     tokensPerSecond = null;
+  }
+
+  function extractL30dItems(report) {
+    const out = [];
+    const bySource = report?.items_by_source || {};
+    for (const [source, list] of Object.entries(bySource)) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        out.push({
+          source,
+          title: item?.title || "(无标题)",
+          url: item?.url || "",
+          author: item?.author || "",
+          publishedAt: item?.published_at || "",
+          snippet: String(item?.snippet || "").trim(),
+          engagement: item?.engagement || null,
+        });
+      }
+    }
+    return out;
+  }
+
+  async function runSidebarLast30Days() {
+    const topic = l30dTopic.trim();
+    if (!topic || l30dRunning) return;
+    l30dRunning = true;
+    l30dError = "";
+    try {
+      const days = Math.max(1, Math.min(90, Number(l30dDays) || 7));
+      l30dDays = days;
+      l30dReport = await runLast30DaysResearch(topic, { days, quick: l30dQuick });
+    } catch (err) {
+      l30dError = errorMessage(err);
+    } finally {
+      l30dRunning = false;
+    }
+  }
+
+  async function summarizeL30dWithAi() {
+    if (!l30dReport) return;
+    const items = extractL30dItems(l30dReport).slice(0, 18);
+    const lines = items.map(
+      (it, idx) =>
+        `${idx + 1}. [${it.source}] ${it.title} (${it.publishedAt || "未知日期"})\n链接: ${it.url}\n摘要: ${it.snippet.slice(0, 220)}`,
+    );
+    const prompt = `以下是通过 last30days 引擎在全网近 ${l30dDays} 天内针对「${l30dReport.topic || l30dTopic}」抓取到的跨平台讨论（共 ${items.length} 条）：\n\n${lines.join("\n\n")}\n\n请帮我用中文整理成一份结构清晰的调研简报，提炼核心共识、争议点与值得关注的一手观点，并保留来源标注。`;
+    startNewConversation();
+    await sendPrompt(prompt);
   }
 
   function deleteConversation(id) {
@@ -1820,7 +1884,10 @@
       type="button"
       class="digest-nav-btn"
       class:active={digestViewOpen}
-      onclick={() => (digestViewOpen = true)}
+      onclick={() => {
+        digestViewOpen = true;
+        last30daysViewOpen = false;
+      }}
     >
       <div class="digest-nav-top">
         <span class="digest-nav-title">
@@ -1840,13 +1907,36 @@
       </span>
     </button>
 
+    <button
+      type="button"
+      class="digest-nav-btn l30d-nav-btn"
+      class:active={last30daysViewOpen}
+      onclick={() => {
+        last30daysViewOpen = true;
+        digestViewOpen = false;
+      }}
+    >
+      <div class="digest-nav-top">
+        <span class="digest-nav-title l30d-nav-title">
+          <Globe size={14} />
+          <strong>全网深挖</strong>
+        </span>
+        <span class="l30d-days-pill">近 {l30dDays} 天</span>
+      </div>
+      <span class="digest-nav-sub">
+        {l30dRunning
+          ? `正在深挖「${l30dTopic}」…`
+          : "跨 Reddit / HN / GitHub / X 调研"}
+      </span>
+    </button>
+
     <div class="preset-section-label">普通 RAG · 固定流程</div>
     <div class="preset-list">
       {#each CONVERSATION_PRESETS as preset (preset.id)}
         <button
           type="button"
           class="preset-item"
-          class:active={!digestViewOpen && activePresetId === preset.id}
+          class:active={!digestViewOpen && !last30daysViewOpen && activePresetId === preset.id}
           disabled={streaming}
           onclick={() => runPreset(preset)}
         >
@@ -2165,6 +2255,150 @@
         onembedclose={closeBriefingReader}
       />
     </aside>
+    </div>
+  {:else if last30daysViewOpen}
+    <div class="ai-container l30d-container">
+      <div class="l30d-header">
+        <div>
+          <h2 class="l30d-title">
+            <Globe size={18} />
+            <span>全网深挖（last30days）</span>
+          </h2>
+          <p class="l30d-sub">
+            跨平台抓取最近指定天数内的 Reddit、Hacker News、GitHub、X、YouTube 真实讨论
+          </p>
+        </div>
+        {#if l30dReport && extractL30dItems(l30dReport).length > 0}
+          <button
+            type="button"
+            class="ai-btn l30d-summarize-btn"
+            onclick={summarizeL30dWithAi}
+          >
+            <Sparkles size={14} />
+            <span>用 AI 总结这批结果</span>
+          </button>
+        {/if}
+      </div>
+
+      <div class="l30d-controls">
+        <div class="l30d-search-row">
+          <input
+            type="text"
+            class="l30d-input"
+            bind:value={l30dTopic}
+            placeholder="输入想全网调研的主题，例如 DeepSeek R2、Rust async、AI coding agents…"
+            onkeydown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                runSidebarLast30Days();
+              }
+            }}
+          />
+          <button
+            type="button"
+            class="ai-btn l30d-run-btn"
+            disabled={l30dRunning || !l30dTopic.trim()}
+            onclick={runSidebarLast30Days}
+          >
+            {#if l30dRunning}
+              <LoaderCircle size={14} class="spin" />
+              <span>深挖中…</span>
+            {:else}
+              <Globe size={14} />
+              <span>开始深挖</span>
+            {/if}
+          </button>
+        </div>
+
+        <div class="l30d-filter-row">
+          <div class="l30d-days-group" role="group" aria-label="时间范围">
+            <span class="l30d-filter-label">时间范围：</span>
+            {#each [1, 7, 14, 30] as d (d)}
+              <button
+                type="button"
+                class="l30d-day-btn"
+                class:active={Number(l30dDays) === d}
+                onclick={() => (l30dDays = d)}
+              >
+                {d === 1 ? "近 1 天" : `近 ${d} 天`}
+              </button>
+            {/each}
+            <label class="l30d-custom-days">
+              <span>自定义</span>
+              <input
+                type="number"
+                min="1"
+                max="90"
+                bind:value={l30dDays}
+              />
+              <span>天</span>
+            </label>
+          </div>
+
+          <label class="digest-switch" title="快速模式约 15~30 秒，关闭则拉取更多平台内容">
+            <input type="checkbox" bind:checked={l30dQuick} />
+            <span>快速模式</span>
+          </label>
+        </div>
+      </div>
+
+      {#if l30dError}
+        <div class="l30d-error">{l30dError}</div>
+      {/if}
+
+      <div class="l30d-results">
+        {#if l30dRunning}
+          <div class="briefing-generating">
+            <LoaderCircle size={15} class="spin" />
+            <span>正在并发抓取近 {l30dDays} 天内关于「{l30dTopic}」的全网讨论…</span>
+          </div>
+        {:else if l30dReport}
+          {@const l30dItems = extractL30dItems(l30dReport)}
+          <div class="l30d-meta-bar">
+            <span>主题：<strong>{l30dReport.topic || l30dTopic}</strong></span>
+            <span>范围：{l30dReport.range?.from || ""} ~ {l30dReport.range?.to || ""}（近 {l30dDays} 天）</span>
+            <span>共 {l30dItems.length} 条结果</span>
+          </div>
+          {#if l30dItems.length === 0}
+            <div class="l30d-empty">近 {l30dDays} 天内暂无命中结果，可以尝试放大天数（如 7 天或 30 天）或改用英文关键词。</div>
+          {:else}
+            <div class="l30d-list">
+              {#each l30dItems as item, idx (`${item.source}-${idx}`)}
+                <article class="l30d-card">
+                  <div class="l30d-card-top">
+                    <span class="l30d-source-badge">{item.source}</span>
+                    {#if item.publishedAt}
+                      <span class="l30d-date">{item.publishedAt.slice(0, 10)}</span>
+                    {/if}
+                    {#if item.author}
+                      <span class="l30d-author">{item.author}</span>
+                    {/if}
+                  </div>
+                  {#if item.url}
+                    <button
+                      type="button"
+                      class="l30d-item-title"
+                      onclick={() => openExternalUrl(item.url)}
+                    >
+                      <span>{item.title}</span>
+                      <ExternalLink size={12} />
+                    </button>
+                  {:else}
+                    <div class="l30d-item-title static">{item.title}</div>
+                  {/if}
+                  {#if item.snippet}
+                    <p class="l30d-snippet">{item.snippet}</p>
+                  {/if}
+                </article>
+              {/each}
+            </div>
+          {/if}
+        {:else}
+          <div class="l30d-empty">
+            输入主题并选择「近 1 天 / 近 7 天 / 近 30 天」后点击「开始深挖」，即可拉取全网最新社区讨论。
+          </div>
+        {/if}
+      </div>
     </div>
   {:else}
   <div
@@ -2800,7 +3034,7 @@
     <Reader
       entry={chatReaderEntry}
       embedEntry={chatEmbedEntry}
-      overlayOpen={!active || digestViewOpen}
+      overlayOpen={!active || digestViewOpen || last30daysViewOpen}
       detailLoading={chatDetailLoading}
       {desktop}
       onexternal={openExternalUrl}
@@ -4413,6 +4647,213 @@
   }
   .digest-pill-del:hover {
     color: var(--destructive);
+  }
+
+  .l30d-nav-btn {
+    background: rgba(59, 130, 246, 0.08);
+  }
+  .l30d-nav-btn:hover {
+    border-color: rgba(59, 130, 246, 0.5);
+    background: rgba(59, 130, 246, 0.14);
+  }
+  .l30d-nav-btn.active {
+    border-color: #60a5fa;
+    background: rgba(59, 130, 246, 0.18);
+  }
+  .l30d-nav-title {
+    color: #60a5fa;
+  }
+  .l30d-days-pill {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(96, 165, 250, 0.18);
+    color: #93c5fd;
+  }
+  .l30d-container {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    height: 100%;
+    overflow: hidden;
+  }
+  .l30d-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .l30d-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 18px;
+  }
+  .l30d-sub {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .l30d-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+  }
+  .l30d-search-row {
+    display: flex;
+    gap: 8px;
+  }
+  .l30d-input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    font-size: 13px;
+  }
+  .l30d-run-btn,
+  .l30d-summarize-btn {
+    white-space: nowrap;
+  }
+  .l30d-filter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .l30d-days-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .l30d-filter-label {
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .l30d-day-btn {
+    padding: 4px 10px;
+    font-size: 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    cursor: pointer;
+  }
+  .l30d-day-btn.active {
+    border-color: #60a5fa;
+    background: rgba(59, 130, 246, 0.16);
+    color: #93c5fd;
+  }
+  .l30d-custom-days {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    margin-left: 4px;
+  }
+  .l30d-custom-days input {
+    width: 52px;
+    padding: 3px 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    font-size: 12px;
+  }
+  .l30d-error {
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    background: rgba(239, 68, 68, 0.1);
+    color: #fca5a5;
+    font-size: 12.5px;
+  }
+  .l30d-results {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .l30d-meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .l30d-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .l30d-card {
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .l30d-card-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .l30d-source-badge {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(96, 165, 250, 0.16);
+    color: #93c5fd;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .l30d-item-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: left;
+    color: var(--foreground);
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .l30d-item-title:hover {
+    color: #60a5fa;
+  }
+  .l30d-item-title.static {
+    cursor: default;
+  }
+  .l30d-snippet {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+  }
+  .l30d-empty {
+    padding: 28px 16px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--muted-foreground);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-md);
   }
 
   @media (max-width: 780px) {

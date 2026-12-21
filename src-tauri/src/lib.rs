@@ -1361,6 +1361,21 @@ fn find_python_312() -> Option<(String, Vec<String>)> {
     if cfg!(target_os = "windows") {
         candidates.push(("py".into(), vec!["-3.13".into()]));
         candidates.push(("py".into(), vec!["-3.12".into()]));
+        if let Some(app_data) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) {
+            let uv_dir = app_data.join("uv").join("python");
+            if let Ok(entries) = std::fs::read_dir(&uv_dir) {
+                let mut uv_exes: Vec<std::path::PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path().join("python.exe"))
+                    .filter(|p| p.is_file())
+                    .collect();
+                uv_exes.sort();
+                uv_exes.reverse();
+                for exe in uv_exes {
+                    candidates.insert(0, (exe.to_string_lossy().into_owned(), vec![]));
+                }
+            }
+        }
         if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
             for ver in ["Python313", "Python312", "Python314"] {
                 let exe = local_appdata.join("Programs").join("Python").join(ver).join("python.exe");
@@ -1390,6 +1405,7 @@ async fn run_last30days_research(
     topic: String,
     sources: Option<String>,
     quick: Option<bool>,
+    days: Option<u32>,
 ) -> Result<serde_json::Value, String> {
     let clean_topic = topic.trim().to_owned();
     if clean_topic.is_empty() {
@@ -1413,6 +1429,7 @@ async fn run_last30days_research(
     let script = find_last30days_script()
         .ok_or_else(|| "未找到 last30days 脚本，请确认已安装 last30days Skill 或设置 LAST30DAYS_SCRIPT 环境变量。".to_owned())?;
     let is_quick = quick.unwrap_or(true);
+    let lookback_days = days.unwrap_or(30).clamp(1, 90);
 
     let fut = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let (py_bin, py_prefix) = find_python_312()
@@ -1422,7 +1439,8 @@ async fn run_last30days_research(
             .arg(&script)
             .arg(&clean_topic)
             .arg("--emit=json")
-            .arg("--auto-resolve");
+            .arg("--auto-resolve")
+            .arg(format!("--days={lookback_days}"));
         if is_quick {
             cmd.arg("--quick");
         }

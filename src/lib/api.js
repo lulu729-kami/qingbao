@@ -193,15 +193,16 @@ export async function hybridSearchLocalArticles(
 
 export async function runLast30DaysResearch(
   topic,
-  { sources = null, quick = true } = {},
+  { sources = null, quick = true, days = 30 } = {},
 ) {
   if (!desktop) {
-    throw new Error("全网 30 天深挖仅在桌面端可用");
+    throw new Error("全网深挖仅在桌面端可用");
   }
   return invoke("run_last30days_research", {
     topic,
     sources,
     quick,
+    days,
   });
 }
 
