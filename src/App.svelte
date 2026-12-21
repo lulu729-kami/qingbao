@@ -126,7 +126,7 @@
   let activeSource = $derived(
     library.subscriptions.find((source) => source.id === subscriptionId),
   );
-  const BUILTIN_WEB_TOPICS = new Set(["LINUX DO", "HF Papers", "收藏夹"]);
+  const BUILTIN_WEB_TOPICS = new Set(["LINUX DO", "HF Papers"]);
   let topicGroups = $derived([
     ...new Set(
       library.subscriptions
@@ -170,9 +170,6 @@
       selectedEntry = null;
       embedEntry = null;
       detailVersion++;
-      if (value === "收藏夹") {
-        loadStarredArticles();
-      }
     }
     if (subscriptionId) selectView(activeView, null, value);
   }
@@ -942,11 +939,9 @@
         ? "linuxdo-embed"
         : overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && topic === "HF Papers"
           ? "hf-papers-embed"
-          : overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && topic === "收藏夹"
-            ? "bookmarks-embed"
-            : overviewLayout.mode === "sidebar" && embedEntry
-              ? "site-embed"
-              : null;
+          : overviewLayout.mode === "sidebar" && embedEntry
+            ? "site-embed"
+            : null;
     const slimEntry = selectedEntry
       ? { id: selectedEntry.id, title: selectedEntry.title, url: selectedEntry.url }
       : null;
@@ -1098,7 +1093,6 @@
             {/each}
             <button class:active={topic === "LINUX DO"} aria-pressed={topic === "LINUX DO"} title="打开 LINUX DO 网页" onclick={() => changeTopTopic("LINUX DO")}>LINUX DO</button>
             <button class:active={topic === "HF Papers"} aria-pressed={topic === "HF Papers"} title="打开 Hugging Face Papers" onclick={() => changeTopTopic("HF Papers")}>HF Papers</button>
-            <button class:active={topic === "收藏夹"} aria-pressed={topic === "收藏夹"} title="打开网页收藏夹" onclick={() => changeTopTopic("收藏夹")}>收藏夹</button>
           </nav>
           <div class="top-compact-controls" bind:this={topControlsEl}>
             <section class="top-compact-toolbar" aria-label="信息筛选">
@@ -1168,20 +1162,6 @@
                 overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
                 bookmarks={webBookmarks}
                 onbookmarktoggle={handleToggleBookmark}
-                onnotify={notify}
-              />
-            {:else if topic === "收藏夹"}
-              <EmbeddedSiteWeb
-                siteId="bookmarks"
-                homeUrl="https://huggingface.co/papers/week/2026-W52"
-                title="网页收藏夹"
-                showBookmarkSidebar={true}
-                overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
-                bookmarks={webBookmarks}
-                {starredArticles}
-                onbookmarktoggle={handleToggleBookmark}
-                onbookmarkremove={handleRemoveBookmark}
-                onunstararticle={handleUnstarArticle}
                 onnotify={notify}
               />
             {:else}
