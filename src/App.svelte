@@ -40,7 +40,8 @@
   import AiDockPanel from "./lib/components/AiDockPanel.svelte";
   import LinuxdoWeb from "./lib/components/LinuxdoWeb.svelte";
   import EmbeddedSiteWeb from "./lib/components/EmbeddedSiteWeb.svelte";
-  import { loadBookmarks, removeBookmarkById, toggleBookmark } from "./lib/bookmarks.js";
+  import StarredPage from "./lib/components/StarredPage.svelte";
+  import { isBookmarked, loadBookmarks, removeBookmarkById, toggleBookmark } from "./lib/bookmarks.js";
   import CommandPalette from "./lib/components/CommandPalette.svelte";
   import { createCard, loadOverview, saveOverview } from "./lib/overview.js";
 
@@ -145,10 +146,29 @@
       starredArticles = Array.isArray(result?.items) ? result.items : [];
     } catch {}
   }
+  function handleAddBookmark(entry) {
+    if (isBookmarked(webBookmarks, entry.url)) {
+      notify("该网址已在收藏中");
+      return;
+    }
+    const res = toggleBookmark(webBookmarks, entry);
+    webBookmarks = res.list;
+    notify("已加入网页收藏");
+  }
   function handleToggleBookmark(entry) {
     const res = toggleBookmark(webBookmarks, entry);
     webBookmarks = res.list;
-    notify(res.added ? "已加入网页收藏夹" : "已从收藏夹移除");
+    notify(res.added ? "已加入网页收藏" : "已从网页收藏移除");
+  }
+  function openBookmarkedPage(bm) {
+    selectedEntry = null;
+    embedEntry = {
+      id: 0,
+      title: bm.title,
+      url: bm.url,
+      linkOnly: true,
+      isBookmark: true,
+    };
   }
   function handleRemoveBookmark(id) {
     webBookmarks = removeBookmarkById(webBookmarks, id);
@@ -484,6 +504,9 @@
     embedEntry = null;
     detailLoading = false;
     detailVersion++;
+    if (view === "starred") {
+      loadStarredArticles();
+    }
     loadEntries();
   }
 
@@ -935,9 +958,9 @@
       return () => window.removeEventListener("storage", onStorage);
     }
     const activeBrowserLabel =
-      overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && topic === "LINUX DO"
+      overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && activeView !== "starred" && topic === "LINUX DO"
         ? "linuxdo-embed"
-        : overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && topic === "HF Papers"
+        : overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && activeView !== "starred" && topic === "HF Papers"
           ? "hf-papers-embed"
           : overviewLayout.mode === "sidebar" && embedEntry
             ? "site-embed"
@@ -1084,7 +1107,7 @@
         onrefresh={() => refresh()}
         onsettings={openSettings}
       />
-      {#if activeView !== "bilibili-rank"}
+      {#if activeView !== "bilibili-rank" && activeView !== "starred"}
         <div class="top-workspace-bars">
           <nav class="topic-tabs top-topic-bar" aria-label="资讯分类">
             <button class:active={!topic} aria-pressed={!topic} onclick={() => changeTopTopic("")}>全部</button>
@@ -1148,6 +1171,18 @@
           <div class="view-pane">
             {#if activeView === "bilibili-rank"}
               <BilibiliRank {desktop} onnotify={notify} />
+            {:else if activeView === "starred"}
+              <StarredPage
+                bookmarks={webBookmarks}
+                {starredArticles}
+                selectedEntryId={selectedEntry?.id ?? null}
+                selectedUrl={embedEntry?.url ?? ""}
+                onopenbookmark={openBookmarkedPage}
+                onopenarticle={selectEntry}
+                onaddbookmark={handleAddBookmark}
+                onremovebookmark={handleRemoveBookmark}
+                onunstararticle={handleUnstarArticle}
+              />
             {:else if topic === "LINUX DO"}
               <LinuxdoWeb
                 overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
@@ -1295,13 +1330,26 @@
       ></div>
       <Reader
         entry={selectedEntry}
-        {embedEntry}
+        embedEntry={embedEntry
+          ? {
+              ...embedEntry,
+              starred: embedEntry.isBookmark
+                ? isBookmarked(webBookmarks, embedEntry.url)
+                : embedEntry.starred,
+            }
+          : null}
         overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
         onembedclose={() => (embedEntry = null)}
+        onstate={(field) => {
+          if (field === "starred" && embedEntry?.isBookmark) {
+            handleToggleBookmark({ title: embedEntry.title, url: embedEntry.url });
+            return;
+          }
+          setState(field);
+        }}
         {detailLoading}
         {desktop}
         {busy}
-        onstate={setState}
         onexternal={external}
         onbilibili={openBilibili}
         onprogress={saveProgress}
