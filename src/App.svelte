@@ -126,11 +126,12 @@
   let activeSource = $derived(
     library.subscriptions.find((source) => source.id === subscriptionId),
   );
+  const BUILTIN_WEB_TOPICS = new Set(["LINUX DO", "HF Papers", "收藏夹"]);
   let topicGroups = $derived([
     ...new Set(
       library.subscriptions
         .map((source) => source.folder || "我的订阅")
-        .filter((folder) => folder !== "LINUX DO" && folder !== "HF Papers" && folder !== "收藏夹"),
+        .filter((folder) => !BUILTIN_WEB_TOPICS.has(folder)),
     ),
   ]);
   let webBookmarks = $state(loadBookmarks());
@@ -144,7 +145,7 @@
   }
   function changeTopTopic(value) {
     topic = value;
-    if (value === "LINUX DO" || value === "HF Papers" || value === "收藏夹") {
+    if (BUILTIN_WEB_TOPICS.has(value)) {
       selectedEntry = null;
       embedEntry = null;
       detailVersion++;
@@ -373,7 +374,11 @@
       topic = source.folder || "我的订阅";
     } else {
       subscriptionId = null;
-      if (topic && !library.subscriptions.some((item) => (item.folder || "我的订阅") === topic)) {
+      if (
+        topic &&
+        !BUILTIN_WEB_TOPICS.has(topic) &&
+        !library.subscriptions.some((item) => (item.folder || "我的订阅") === topic)
+      ) {
         topic = "";
       }
     }

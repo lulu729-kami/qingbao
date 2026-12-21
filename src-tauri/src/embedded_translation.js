@@ -61,7 +61,7 @@
   function collect() {
     // README prose is substantially more useful than a repository's file
     // navigation. Other sites use their article/main region when available.
-    const selectors = ["#readme .markdown-body", "article.markdown-body", ".markdown-body", "main article", "article", "main", "[role='main']"];
+    const selectors = ["#readme .markdown-body", "article.markdown-body", ".markdown-body", "main", "[role='main']", "main article", "article"];
     const root = selectors.map((selector) => [...document.querySelectorAll(selector)].find((node) => visible(node) && node.textContent.trim().length > 20)).find(Boolean) || document.body;
     if (!root) return [];
     const candidates = [...(root.matches(BLOCKS) ? [root] : []), ...root.querySelectorAll(BLOCKS)];
