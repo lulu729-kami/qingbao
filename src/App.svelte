@@ -135,6 +135,16 @@
     ),
   ]);
   let webBookmarks = $state(loadBookmarks());
+  let starredArticles = $state([]);
+  async function loadStarredArticles() {
+    if (!dataReady) return;
+    try {
+      const result = await command("list_entries", {
+        query: { view: "starred", order: "latest" },
+      });
+      starredArticles = Array.isArray(result?.items) ? result.items : [];
+    } catch {}
+  }
   function handleToggleBookmark(entry) {
     const res = toggleBookmark(webBookmarks, entry);
     webBookmarks = res.list;
@@ -143,12 +153,26 @@
   function handleRemoveBookmark(id) {
     webBookmarks = removeBookmarkById(webBookmarks, id);
   }
+  async function handleUnstarArticle(id) {
+    try {
+      await command("update_entry_state", { id, patch: { starred: false } });
+      starredArticles = starredArticles.filter((item) => item.id !== id);
+      if (selectedEntry?.id === id) selectedEntry = { ...selectedEntry, starred: false };
+      entries = entries.map((entry) => (entry.id === id ? { ...entry, starred: false } : entry));
+      await loadLibrary();
+    } catch (cause) {
+      notify(errorMessage(cause));
+    }
+  }
   function changeTopTopic(value) {
     topic = value;
     if (BUILTIN_WEB_TOPICS.has(value)) {
       selectedEntry = null;
       embedEntry = null;
       detailVersion++;
+      if (value === "收藏夹") {
+        loadStarredArticles();
+      }
     }
     if (subscriptionId) selectView(activeView, null, value);
   }
@@ -527,6 +551,16 @@
       entries = entries.map((entry) =>
         entry.id === id ? { ...entry, [field]: value } : entry,
       );
+      if (field === "starred") {
+        if (value) {
+          const item = selectedEntry?.id === id ? selectedEntry : entries.find((e) => e.id === id);
+          if (item) {
+            starredArticles = [item, ...starredArticles.filter((a) => a.id !== id)];
+          }
+        } else {
+          starredArticles = starredArticles.filter((a) => a.id !== id);
+        }
+      }
       await loadLibrary();
     } catch (cause) {
       notify(errorMessage(cause));
@@ -1139,8 +1173,10 @@
                 showBookmarkSidebar={true}
                 overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
                 bookmarks={webBookmarks}
+                {starredArticles}
                 onbookmarktoggle={handleToggleBookmark}
                 onbookmarkremove={handleRemoveBookmark}
+                onunstararticle={handleUnstarArticle}
                 onnotify={notify}
               />
             {:else}

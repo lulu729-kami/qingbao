@@ -24,8 +24,10 @@
     overlayOpen = false,
     showBookmarkSidebar = false,
     bookmarks = [],
+    starredArticles = [],
     onbookmarktoggle = undefined,
     onbookmarkremove = undefined,
+    onunstararticle = undefined,
     onnotify = undefined,
   } = $props();
 
@@ -226,6 +228,36 @@
             </button>
           </div>
         {/each}
+        {#if starredArticles.length > 0}
+          <div class="bm-section-label">
+            <Star size={12} />
+            <span>已收藏文章 ({starredArticles.length})</span>
+          </div>
+          {#each starredArticles as art (art.id)}
+            <div class="bm-item" class:active={art.url && normalizeBookmarkUrl(currentUrl) === normalizeBookmarkUrl(art.url)}>
+              <button
+                type="button"
+                class="bm-item-btn"
+                title={art.url || art.title}
+                onclick={() => art.url && openBookmark({ url: art.url })}
+              >
+                <strong>{art.title}</strong>
+                <small>{art.sourceTitle || art.url || ""}</small>
+              </button>
+              {#if onunstararticle}
+                <button
+                  type="button"
+                  class="bm-del-btn"
+                  title="取消文章收藏"
+                  aria-label="取消文章收藏"
+                  onclick={() => onunstararticle(art.id)}
+                >
+                  <Trash2 size={12} />
+                </button>
+              {/if}
+            </div>
+          {/each}
+        {/if}
       </div>
     </aside>
   {/if}
@@ -315,6 +347,17 @@
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.08);
     color: var(--muted-foreground);
+  }
+  .bm-section-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 8px;
+    padding: 4px 2px 2px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted-foreground);
+    border-top: 1px solid var(--border);
   }
   .bm-add-form {
     display: flex;
