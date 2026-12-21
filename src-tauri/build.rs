@@ -13,6 +13,7 @@ fn main() {
                 "report_embedded_translation", "import_opml", "export_opml",
                 "backup_library", "get_app_info", "translate_html",
                 "ai_chat_stream", "ai_list_models", "test_flaresolverr",
+                "run_last30days_research",
             ]),
         ),
     )

@@ -35,6 +35,7 @@
     hybridSearchLocalArticles,
     listLocalSubscriptions,
     readLocalArticle,
+    runLast30DaysResearch,
     searchLocalArticles,
     streamAiChat,
     syncRagIndex,
@@ -985,6 +986,11 @@
               type: "string",
               description: "自然语言问题或搜索关键词，例如 '大模型推理优化进展'、'Rust 异步'、'GitHub' 等。",
             },
+            altQueries: {
+              type: "array",
+              items: { type: "string" },
+              description: "可选，最多 2 个补充检索词（如英文翻译或核心专有名词），用于提升中英混合订阅库的召回率。",
+            },
             subscriptionId: {
               type: "integer",
               description: "可选，限定在某个订阅源 ID 内检索。",
@@ -1085,12 +1091,38 @@
         },
       },
     },
+    {
+      type: "function",
+      function: {
+        name: "research_last30days",
+        description:
+          "调用本机 last30days 引擎，对指定主题在最近 30 天内的 Reddit、X、Hacker News、GitHub、YouTube 等全网社区进行跨平台并发深挖。适用于本地订阅库没有覆盖的新话题、全网口碑调研或最近 30 天社区讨论总结。",
+        parameters: {
+          type: "object",
+          properties: {
+            topic: {
+              type: "string",
+              description: "要全网调研的主题关键词（英文或核心专有名词效果最佳，例如 'DeepSeek R2'、'AI coding agents'）。",
+            },
+            sources: {
+              type: "string",
+              description: "可选，逗号分隔限定数据源，例如 'reddit,hackernews,github,x,youtube'。",
+            },
+            quick: {
+              type: "boolean",
+              description: "可选，是否使用快速模式（默认 true，约 15~30 秒返回）。",
+            },
+          },
+          required: ["topic"],
+        },
+      },
+    },
   ];
 
   function buildSystemContext(ragContextText = "") {
     const customPrompt = (config.systemPrompt || "").trim();
     const basePrompt =
-      "你是“暮读”内置的 AI 阅读助手。用户的订阅文章保存在本地数据库中，并已接入本地 BGE-small-zh-v1.5 向量 + FTS5 BM25 + RRF 混合检索引擎（Parent-Child 父子文档召回）。当用户按主题/语义提问或搜索关键词时，请优先调用 search_articles 进行混合检索；当用户明确询问某个特定订阅源（例如 GitHub、B站、某个订阅源）的最新列表时，可先调用 list_subscriptions 找到对应 subscriptionId，再调用 list_recent_articles(subscriptionId) 或带 subscriptionId 过滤的 search_articles；当用户要求抓取、打开或查看实时网页（如 https://linux.do/）时，请直接调用 browse_webpage（自动同步侧边栏登录态）并在需要时配合 dom_interact 操作页面，拿到结果后直接整理并自动回复。总结多篇文章时，请采用紧凑的早报体排版：先写「## 概览」，再按主题分「## 板块」，每条用「1. **主语+核心动作**」加粗短标题配 1~2 句客观事实，避免多余废话和表情符号。";
+      "你是“暮读”内置的 AI 阅读助手。用户的订阅文章保存在本地数据库中，并已接入本地 BGE-small-zh-v1.5 向量 + FTS5 BM25 + RRF 混合检索引擎（带时效加权与实体命中重排）。当用户按主题/语义提问时，请优先调用 search_articles（可传入 altQueries 补充英文或同义词以提升跨语言召回）；当用户明确要求全网调研或了解最近 30 天社区评价、且本地订阅未覆盖时，可调用 research_last30days 进行跨平台深挖；当用户询问特定订阅源最新列表时，可先调用 list_subscriptions 再调用 list_recent_articles；当用户要求抓取实时网页时，调用 browse_webpage 并在需要时配合 dom_interact。总结多篇文章时，请采用紧凑的早报体排版：先写「## 概览」，再按主题分「## 板块」，每条用「1. **主语+核心动作**」加粗短标题配 1~2 句客观事实，避免多余废话和表情符号。";
     let full = customPrompt ? `${basePrompt}\n\n${customPrompt}` : basePrompt;
     if (ragContextText && ragContextText.trim()) {
       full += `\n\n以下是本轮对话已检索到的本地参考文章上下文（回答追问时请优先基于这些材料，并继续使用 [编号] 标注行内引用；若用户询问超出当前材料范围的新主题，再调用 search_articles 工具）：\n\n${ragContextText}`;
@@ -1134,15 +1166,42 @@
             ? args.folder.trim()
             : null;
           const topK = typeof args.topK === "number" && args.topK > 0 ? args.topK : 8;
-          const res = await hybridSearchLocalArticles(q, { topK, subscriptionId: subId, folder });
+          const altList = Array.isArray(args.altQueries)
+            ? args.altQueries.map((s) => String(s || "").trim()).filter((s) => s && s !== q).slice(0, 2)
+            : [];
+          const queries = [q, ...altList];
+          const responses = await Promise.all(
+            queries.map((queryText) =>
+              hybridSearchLocalArticles(queryText, { topK, subscriptionId: subId, folder }).catch(() => null),
+            ),
+          );
           refreshRagStatus();
-          if (res && Array.isArray(res.hits) && res.hits.length > 0) {
+          const mergedMap = new Map();
+          let vectorCandidates = 0;
+          let bm25Candidates = 0;
+          for (const res of responses) {
+            if (!res) continue;
+            vectorCandidates += Number(res.vectorCandidates || 0);
+            bm25Candidates += Number(res.bm25Candidates || 0);
+            for (const h of res.hits || []) {
+              const key = h.parentId ?? `${h.entryId}-${h.title}`;
+              const prev = mergedMap.get(key);
+              if (!prev || h.rrfScore > prev.rrfScore) {
+                mergedMap.set(key, h);
+              }
+            }
+          }
+          const mergedHits = [...mergedMap.values()]
+            .sort((a, b) => b.rrfScore - a.rrfScore)
+            .slice(0, topK);
+          if (mergedHits.length > 0) {
             return {
-              mode: "hybrid_bge_bm25_rrf_parent_child",
+              mode: "hybrid_bge_bm25_rrf_recency_entity",
               model: "BAAI/bge-small-zh-v1.5",
-              vectorCandidates: res.vectorCandidates,
-              bm25Candidates: res.bm25Candidates,
-              hits: res.hits.map((h) => ({
+              queries,
+              vectorCandidates,
+              bm25Candidates,
+              hits: mergedHits.map((h) => ({
                 entryId: h.entryId,
                 sourceTitle: h.sourceTitle,
                 title: h.title,
@@ -1192,6 +1251,36 @@
             : null,
         waitMs: typeof args.waitMs === "number" ? args.waitMs : null,
       });
+    }
+    if (name === "research_last30days") {
+      if (!desktop) return { error: "全网 30 天深挖仅在桌面端可用" };
+      const topic = String(args.topic || "").trim();
+      if (!topic) return { error: "缺少调研主题 topic" };
+      const sources = typeof args.sources === "string" && args.sources.trim() ? args.sources.trim() : null;
+      const quick = typeof args.quick === "boolean" ? args.quick : true;
+      const report = await runLast30DaysResearch(topic, { sources, quick });
+      const items = [];
+      const bySource = report?.items_by_source || {};
+      for (const [src, list] of Object.entries(bySource)) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list.slice(0, 5)) {
+          items.push({
+            source: src,
+            title: item?.title || "",
+            url: item?.url || "",
+            author: item?.author || "",
+            publishedAt: item?.published_at || "",
+            snippet: String(item?.snippet || "").slice(0, 260),
+            engagement: item?.engagement || null,
+          });
+        }
+      }
+      return {
+        topic: report?.topic || topic,
+        range: report?.range || null,
+        sourceStatus: report?.source_status || {},
+        items: items.slice(0, 18),
+      };
     }
     return { error: `未知工具：${name}` };
   }

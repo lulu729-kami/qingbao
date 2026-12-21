@@ -1041,13 +1041,16 @@ fn hybrid_search_fuse_and_fetch(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    // 4. Parent-Child Retrieval: fetch parent context and deduplicate by parent_id
+    // 4. Parent-Child Retrieval with recency & entity-grounding rerank
     let mut hits = Vec::new();
     let mut seen_parents = std::collections::HashSet::new();
     let max_hits = top_k.clamp(1, 30);
+    let rerank_pool = (max_hits * 3).clamp(15, 60);
+    let now_ts = chrono::Utc::now().timestamp();
+    let entity_terms = extract_entity_terms(clean_query);
 
     for (chunk_id, info) in ranked_chunks {
-        if hits.len() >= max_hits {
+        if hits.len() >= rerank_pool {
             break;
         }
         let Some(meta) = load_chunk_meta(connection, chunk_id)? else {
@@ -1056,6 +1059,14 @@ fn hybrid_search_fuse_and_fetch(
         if !seen_parents.insert(meta.parent_id) {
             continue;
         }
+        let reranked_score = compute_rerank_score(
+            info.rrf_score,
+            meta.published_at,
+            now_ts,
+            &meta.title,
+            &meta.parent_content,
+            &entity_terms,
+        );
         hits.push(RagSearchHit {
             entry_id: meta.entry_id,
             subscription_id: meta.subscription_id,
@@ -1066,12 +1077,20 @@ fn hybrid_search_fuse_and_fetch(
             parent_id: meta.parent_id,
             parent_content: meta.parent_content,
             matched_chunk: meta.chunk_content,
-            rrf_score: info.rrf_score,
+            rrf_score: reranked_score,
             vector_score: info.vector_score,
             vector_rank: info.vector_rank,
             bm25_rank: info.bm25_rank,
         });
     }
+
+    hits.sort_by(|a, b| {
+        b.rrf_score
+            .partial_cmp(&a.rrf_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.published_at.cmp(&a.published_at))
+    });
+    hits.truncate(max_hits);
 
     Ok(RagSearchResult {
         query: clean_query.to_owned(),
@@ -1079,6 +1098,53 @@ fn hybrid_search_fuse_and_fetch(
         vector_candidates: vector_scored.len(),
         bm25_candidates: bm25_ids.len(),
     })
+}
+
+/// Extract meaningful query terms (>= 2 chars, excluding common stop words)
+/// used for entity-grounding checks during reranking.
+fn extract_entity_terms(query: &str) -> Vec<String> {
+    const STOP_WORDS: &[&str] = &[
+        "最近", "什么", "怎么", "如何", "关于", "请问", "一下", "有没有", "哪些", "为什么",
+        "可以", "大家", "评价", "总结", "看看", "帮我", "what", "how", "why", "about",
+        "the", "for", "and", "with", "from", "this", "that", "recent", "latest",
+    ];
+    tokenize_query_for_bm25(query)
+        .into_iter()
+        .map(|t| t.to_lowercase())
+        .filter(|t| t.chars().count() >= 2 && !STOP_WORDS.contains(&t.as_str()))
+        .collect()
+}
+
+/// Combine RRF score with recency decay and entity-miss penalty (inspired by last30days).
+fn compute_rerank_score(
+    base_rrf: f64,
+    published_at: i64,
+    now_ts: i64,
+    title: &str,
+    parent_content: &str,
+    entity_terms: &[String],
+) -> f64 {
+    let mut score = base_rrf;
+    if published_at > 0 && now_ts >= published_at {
+        let age_days = ((now_ts - published_at) as f64) / 86_400.0;
+        let mut recency = 1.0 / (1.0 + (age_days / 14.0).sqrt());
+        if age_days <= 7.0 {
+            recency = (recency * 1.15).min(1.0);
+        }
+        score *= 0.80 + 0.35 * recency;
+    }
+    if !entity_terms.is_empty() {
+        let title_lower = title.to_lowercase();
+        let body_lower = parent_content.to_lowercase();
+        let title_hit = entity_terms.iter().any(|t| title_lower.contains(t));
+        let body_hit = title_hit || entity_terms.iter().any(|t| body_lower.contains(t));
+        if !body_hit {
+            score *= 0.65;
+        } else if title_hit {
+            score *= 1.10;
+        }
+    }
+    score
 }
 
 fn load_chunk_meta(connection: &Connection, chunk_id: i64) -> Result<Option<ChunkRowMeta>, String> {
@@ -1249,5 +1315,41 @@ mod tests {
         assert!(res.hits[0].vector_rank.is_some());
         assert!(res.hits[0].bm25_rank.is_some());
         assert!(res.hits[0].parent_content.contains("BGE 向量擅长语义理解"));
+    }
+
+    #[test]
+    fn rerank_score_boosts_recent_and_penalizes_entity_miss() {
+        let now = 1_760_000_000i64;
+        let recent_ts = now - 2 * 86_400;
+        let stale_ts = now - 180 * 86_400;
+        let terms = extract_entity_terms("最近 DeepSeek 有什么进展");
+        assert_eq!(terms, vec!["deepseek".to_string()]);
+
+        let recent_hit = compute_rerank_score(
+            0.03,
+            recent_ts,
+            now,
+            "DeepSeek R2 技术解析",
+            "本文分析 DeepSeek 架构",
+            &terms,
+        );
+        let stale_hit = compute_rerank_score(
+            0.03,
+            stale_ts,
+            now,
+            "DeepSeek R1 技术解析",
+            "本文分析 DeepSeek 架构",
+            &terms,
+        );
+        let miss_hit = compute_rerank_score(
+            0.03,
+            recent_ts,
+            now,
+            "其他模型进展",
+            "完全没有提到目标实体",
+            &terms,
+        );
+        assert!(recent_hit > stale_hit);
+        assert!(stale_hit > miss_hit);
     }
 }

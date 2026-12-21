@@ -1333,6 +1333,126 @@ async fn rag_hybrid_search(
         .await
 }
 
+fn find_last30days_script() -> Option<std::path::PathBuf> {
+    if let Some(custom) = std::env::var_os("LAST30DAYS_SCRIPT") {
+        let path = std::path::PathBuf::from(custom);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)?;
+    let candidates = [
+        home.join(".agents").join("skills").join("last30days").join("scripts").join("last30days.py"),
+        home.join(".codex").join("skills").join("last30days").join("scripts").join("last30days.py"),
+        home.join(".claude").join("skills").join("last30days").join("scripts").join("last30days.py"),
+    ];
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+fn find_python_312() -> Option<(String, Vec<String>)> {
+    let mut candidates: Vec<(String, Vec<String>)> = vec![
+        ("python3.13".into(), vec![]),
+        ("python3.12".into(), vec![]),
+        ("python3".into(), vec![]),
+        ("python".into(), vec![]),
+    ];
+    if cfg!(target_os = "windows") {
+        candidates.push(("py".into(), vec!["-3.13".into()]));
+        candidates.push(("py".into(), vec!["-3.12".into()]));
+        if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
+            for ver in ["Python313", "Python312", "Python314"] {
+                let exe = local_appdata.join("Programs").join("Python").join(ver).join("python.exe");
+                if exe.is_file() {
+                    candidates.insert(0, (exe.to_string_lossy().into_owned(), vec![]));
+                }
+            }
+        }
+    }
+    for (bin, prefix_args) in candidates {
+        let mut cmd = Command::new(&bin);
+        cmd.args(&prefix_args)
+            .args(["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)"]);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x08000000);
+        if let Ok(status) = cmd.status() {
+            if status.success() {
+                return Some((bin, prefix_args));
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+async fn run_last30days_research(
+    topic: String,
+    sources: Option<String>,
+    quick: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let clean_topic = topic.trim().to_owned();
+    if clean_topic.is_empty() {
+        return Err("请提供要调研的主题关键词".into());
+    }
+    if clean_topic.chars().count() > 300 {
+        return Err("调研主题过长，请控制在 300 字以内".into());
+    }
+    let clean_sources = sources
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+    if let Some(ref src) = clean_sources {
+        let valid = src
+            .split(',')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'));
+        if !valid {
+            return Err("无效的信源过滤参数".into());
+        }
+    }
+
+    let script = find_last30days_script()
+        .ok_or_else(|| "未找到 last30days 脚本，请确认已安装 last30days Skill 或设置 LAST30DAYS_SCRIPT 环境变量。".to_owned())?;
+    let is_quick = quick.unwrap_or(true);
+
+    let fut = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let (py_bin, py_prefix) = find_python_312()
+            .ok_or_else(|| "last30days 引擎需要 Python 3.12+，当前环境未检测到。请安装 Python 3.12+ 后重试。".to_owned())?;
+        let mut cmd = Command::new(&py_bin);
+        cmd.args(&py_prefix)
+            .arg(&script)
+            .arg(&clean_topic)
+            .arg("--emit=json")
+            .arg("--auto-resolve");
+        if is_quick {
+            cmd.arg("--quick");
+        }
+        if let Some(src) = clean_sources {
+            cmd.arg(format!("--search={src}"));
+        }
+        cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x08000000);
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("启动 last30days 引擎失败：{e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let detail = if !stderr.is_empty() { stderr } else { stdout };
+            let tail: String = detail.chars().rev().take(300).collect::<String>().chars().rev().collect();
+            return Err(format!("last30days 执行失败：{tail}"));
+        }
+        serde_json::from_str(&stdout)
+            .map_err(|e| format!("解析 last30days JSON 结果失败：{e}"))
+    });
+
+    tokio::time::timeout(Duration::from_secs(120), fut)
+        .await
+        .map_err(|_| "last30days 全网深挖超时（120 秒），请尝试缩小关键词或指定信源".to_owned())?
+        .map_err(|e| format!("last30days 后台任务异常：{e}"))?
+}
+
 #[cfg(test)]
 mod rank_acl_tests {
     #[test]
@@ -1403,6 +1523,7 @@ pub fn run() {
             rag_sync_index,
             rag_unload,
             rag_hybrid_search,
+            run_last30days_research,
         ])
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
