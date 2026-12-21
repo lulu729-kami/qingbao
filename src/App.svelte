@@ -41,7 +41,7 @@
   import LinuxdoWeb from "./lib/components/LinuxdoWeb.svelte";
   import EmbeddedSiteWeb from "./lib/components/EmbeddedSiteWeb.svelte";
   import StarredPage from "./lib/components/StarredPage.svelte";
-  import { isBookmarked, loadBookmarks, removeBookmarkById, toggleBookmark } from "./lib/bookmarks.js";
+  import { isBookmarked, loadBookmarks, removeBookmarkById, toggleBookmark, updateBookmarkMeta } from "./lib/bookmarks.js";
   import CommandPalette from "./lib/components/CommandPalette.svelte";
   import { createCard, loadOverview, saveOverview } from "./lib/overview.js";
 
@@ -146,6 +146,15 @@
       starredArticles = Array.isArray(result?.items) ? result.items : [];
     } catch {}
   }
+  async function enrichBookmark(url) {
+    if (!desktop || !url) return;
+    try {
+      const meta = await command("fetch_url_preview", { url });
+      if (meta) {
+        webBookmarks = updateBookmarkMeta(webBookmarks, url, meta);
+      }
+    } catch {}
+  }
   function handleAddBookmark(entry) {
     if (isBookmarked(webBookmarks, entry.url)) {
       notify("该网址已在收藏中");
@@ -154,11 +163,15 @@
     const res = toggleBookmark(webBookmarks, entry);
     webBookmarks = res.list;
     notify("已加入网页收藏");
+    enrichBookmark(entry.url);
   }
   function handleToggleBookmark(entry) {
     const res = toggleBookmark(webBookmarks, entry);
     webBookmarks = res.list;
     notify(res.added ? "已加入网页收藏" : "已从网页收藏移除");
+    if (res.added) {
+      enrichBookmark(entry.url);
+    }
   }
   function openBookmarkedPage(bm) {
     selectedEntry = null;
@@ -506,6 +519,11 @@
     detailVersion++;
     if (view === "starred") {
       loadStarredArticles();
+      for (const bm of webBookmarks) {
+        if (!bm.imageUrl && !bm.videoUrl) {
+          enrichBookmark(bm.url);
+        }
+      }
     }
     loadEntries();
   }

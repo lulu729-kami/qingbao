@@ -5,6 +5,9 @@ export const BOOKMARKS_STORAGE_KEY = "mudu-web-bookmarks-v1";
  *   id: string,
  *   title: string,
  *   url: string,
+ *   imageUrl?: string,
+ *   videoUrl?: string,
+ *   summary?: string,
  *   createdAt: number
  * }} WebBookmark
  */
@@ -15,12 +18,18 @@ const DEFAULT_BOOKMARKS = [
     id: "hf-papers-2026-w52",
     title: "Hugging Face Papers (2026-W52)",
     url: "https://huggingface.co/papers/week/2026-W52",
+    imageUrl: "",
+    videoUrl: "",
+    summary: "",
     createdAt: 1797840000000,
   },
   {
     id: "linuxdo-home",
     title: "LINUX DO",
     url: "https://linux.do/",
+    imageUrl: "",
+    videoUrl: "",
+    summary: "",
     createdAt: 1797840000001,
   },
 ];
@@ -56,6 +65,9 @@ export function loadBookmarks() {
         id: String(item.id || `bm-${Math.random().toString(36).slice(2, 9)}`),
         title: String(item.title || item.url).trim(),
         url: normalizeBookmarkUrl(item.url),
+        imageUrl: typeof item.imageUrl === "string" ? item.imageUrl : "",
+        videoUrl: typeof item.videoUrl === "string" ? item.videoUrl : "",
+        summary: typeof item.summary === "string" ? item.summary : "",
         createdAt: Number(item.createdAt) || Date.now(),
       }));
   } catch {
@@ -108,13 +120,52 @@ export function toggleBookmark(list, { title, url }) {
   }
   const item = {
     id: `bm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    title: displayTitle.slice(0, 80),
+    title: displayTitle.slice(0, 120),
     url: norm,
+    imageUrl: "",
+    videoUrl: "",
+    summary: "",
     createdAt: Date.now(),
   };
   const next = [item, ...list];
   saveBookmarks(next);
   return { list: next, added: true };
+}
+
+/**
+ * @param {WebBookmark[]} list
+ * @param {string} url
+ * @param {{ title?: string, imageUrl?: string, videoUrl?: string, summary?: string }} meta
+ */
+export function updateBookmarkMeta(list, url, meta) {
+  const norm = normalizeBookmarkUrl(url);
+  if (!norm || !meta) return list;
+  let changed = false;
+  const next = list.map((item) => {
+    if (normalizeBookmarkUrl(item.url) !== norm) return item;
+    const nextTitle = meta.title?.trim() ? meta.title.trim().slice(0, 120) : item.title;
+    const nextImg = meta.imageUrl?.trim() || item.imageUrl || "";
+    const nextVid = meta.videoUrl?.trim() || item.videoUrl || "";
+    const nextSum = meta.summary?.trim() || item.summary || "";
+    if (
+      nextTitle === item.title &&
+      nextImg === (item.imageUrl || "") &&
+      nextVid === (item.videoUrl || "") &&
+      nextSum === (item.summary || "")
+    ) {
+      return item;
+    }
+    changed = true;
+    return {
+      ...item,
+      title: nextTitle,
+      imageUrl: nextImg,
+      videoUrl: nextVid,
+      summary: nextSum,
+    };
+  });
+  if (changed) saveBookmarks(next);
+  return next;
 }
 
 /**

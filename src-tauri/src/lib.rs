@@ -1076,6 +1076,126 @@ async fn custom_site_translate(app: AppHandle, site_id: String) -> Result<(), St
         .map_err(|_| "无法启动网页翻译，请等待页面加载后重试".to_owned())
 }
 
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UrlPreviewMeta {
+    title: String,
+    image_url: String,
+    video_url: String,
+    summary: String,
+}
+
+fn resolve_preview_url(base: &url::Url, raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("data:") {
+        return String::new();
+    }
+    base.join(trimmed)
+        .map(|u| u.to_string())
+        .unwrap_or_default()
+}
+
+fn extract_html_preview_meta(html: &str, final_url: &str) -> UrlPreviewMeta {
+    let doc = scraper::Html::parse_document(html);
+    let base = url::Url::parse(final_url).ok();
+    let pick_attr = |sel_str: &str, attr: &str| -> String {
+        let Ok(sel) = scraper::Selector::parse(sel_str) else {
+            return String::new();
+        };
+        doc.select(&sel)
+            .find_map(|el| el.value().attr(attr).map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or("")
+            .to_owned()
+    };
+    let pick_text = |sel_str: &str| -> String {
+        let Ok(sel) = scraper::Selector::parse(sel_str) else {
+            return String::new();
+        };
+        doc.select(&sel)
+            .map(|el| el.text().collect::<Vec<_>>().join(" "))
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default()
+    };
+
+    let mut title = pick_attr(r#"meta[property="og:title"]"#, "content");
+    if title.is_empty() {
+        title = pick_attr(r#"meta[name="twitter:title"]"#, "content");
+    }
+    if title.is_empty() {
+        title = pick_text("h1");
+    }
+    if title.is_empty() {
+        title = pick_text("title");
+    }
+
+    let raw_video = [
+        pick_attr(r#"meta[property="og:video:secure_url"]"#, "content"),
+        pick_attr(r#"meta[property="og:video"]"#, "content"),
+        pick_attr("video source[src]", "src"),
+        pick_attr("video[src]", "src"),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or_default();
+
+    let raw_image = [
+        pick_attr(r#"meta[property="og:image:secure_url"]"#, "content"),
+        pick_attr(r#"meta[property="og:image"]"#, "content"),
+        pick_attr(r#"meta[name="twitter:image"]"#, "content"),
+        pick_attr("video[poster]", "poster"),
+        pick_attr("main img[src]", "src"),
+        pick_attr("article img[src]", "src"),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or_default();
+
+    let mut summary = pick_attr(r#"meta[property="og:description"]"#, "content");
+    if summary.is_empty() {
+        summary = pick_attr(r#"meta[name="description"]"#, "content");
+    }
+    if summary.chars().count() > 220 {
+        summary = format!("{}…", summary.chars().take(220).collect::<String>());
+    }
+
+    let (image_url, video_url) = if let Some(ref base_url) = base {
+        (
+            resolve_preview_url(base_url, &raw_image),
+            resolve_preview_url(base_url, &raw_video),
+        )
+    } else {
+        (raw_image, raw_video)
+    };
+
+    UrlPreviewMeta {
+        title,
+        image_url,
+        video_url,
+        summary,
+    }
+}
+
+#[tauri::command]
+async fn fetch_url_preview(url: String) -> Result<UrlPreviewMeta, String> {
+    let trimmed = url.trim().to_owned();
+    if trimmed.is_empty() {
+        return Err("网址不能为空".into());
+    }
+    let response = tokio::time::timeout(
+        Duration::from_secs(6),
+        network::fetch_document(&trimmed, None, None, false),
+    )
+    .await
+    .map_err(|_| "获取网页信息超时".to_owned())??;
+    let (final_url, bytes) = match response {
+        network::DocumentResponse::Body { url, bytes, .. } => (url, bytes),
+        network::DocumentResponse::NotModified { .. } => return Err("网页未返回内容".into()),
+    };
+    let html = String::from_utf8_lossy(&bytes);
+    Ok(extract_html_preview_meta(&html, &final_url))
+}
+
 /// Reveal the DOM reader again; the webview stays alive for fast revisit.
 #[tauri::command]
 async fn hide_embedded_site(app: AppHandle) -> Result<(), String> {
@@ -1708,6 +1828,7 @@ pub fn run() {
             set_custom_site_visible,
             custom_site_nav,
             custom_site_translate,
+            fetch_url_preview,
         ])
         .setup(|app| {
             let dir = app.path().app_data_dir()?;

@@ -78,11 +78,28 @@
                 class="starred-card-main"
                 onclick={() => onopenbookmark?.(bm)}
               >
-                <div class="starred-card-top">
-                  <Globe size={13} />
-                  <strong>{bm.title}</strong>
+                <div class="starred-card-row">
+                  {#if bm.videoUrl}
+                    <div class="starred-thumb">
+                      <video src={bm.videoUrl} poster={bm.imageUrl || undefined} muted loop playsinline autoplay preload="metadata"></video>
+                      <span class="starred-video-badge">VIDEO</span>
+                    </div>
+                  {:else if bm.imageUrl}
+                    <div class="starred-thumb">
+                      <img src={bm.imageUrl} alt="" loading="lazy" />
+                    </div>
+                  {/if}
+                  <div class="starred-card-info">
+                    <div class="starred-card-top">
+                      <Globe size={13} />
+                      <strong>{bm.title}</strong>
+                    </div>
+                    {#if bm.summary}
+                      <span class="starred-card-desc">{bm.summary}</span>
+                    {/if}
+                    <span class="starred-card-sub">{bm.url}</span>
+                  </div>
                 </div>
-                <span class="starred-card-sub">{bm.url}</span>
               </button>
               <button
                 type="button"
@@ -285,6 +302,57 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+  .starred-card-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+  .starred-thumb {
+    position: relative;
+    width: 88px;
+    height: 58px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--muted);
+    border: 1px solid var(--border);
+  }
+  .starred-thumb img,
+  .starred-thumb video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .starred-video-badge {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+  }
+  .starred-card-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .starred-card-desc {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--muted-foreground);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .starred-card-top {
     display: flex;
