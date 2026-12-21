@@ -5,6 +5,7 @@
     BookOpen,
     Check,
     Clock3,
+    Copy,
     ExternalLink,
     Headphones,
     Languages,
@@ -46,6 +47,18 @@
 
   function readerLink(event) {
     handleArticleLink(event, articleBody, entry?.url, onexternal);
+  }
+
+  let copiedUrl = $state(false);
+  async function copyReaderUrl(url) {
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      copiedUrl = true;
+      setTimeout(() => (copiedUrl = false), 1500);
+    } catch {
+      onnotify?.("复制链接失败");
+    }
   }
 
   let articleZoom = $state(1);
@@ -349,6 +362,30 @@
         </button>
         <button
           class="icon-btn"
+          class:toggled={embedEntry.starred}
+          title={embedEntry.starred ? "取消收藏" : "收藏"}
+          onclick={() => onstate?.("starred")}
+        >
+          <Star size={16} fill={embedEntry.starred ? "currentColor" : "none"} />
+        </button>
+        <button
+          class="icon-btn"
+          class:toggled={embedEntry.later}
+          title={embedEntry.later ? "移出稍后看" : "稍后看"}
+          onclick={() => onstate?.("later")}
+        >
+          <Clock3 size={16} />
+        </button>
+        <button
+          class="icon-btn"
+          class:toggled={!embedEntry.read}
+          title={embedEntry.read ? "标记未读" : "标记已读"}
+          onclick={() => onstate?.("read")}
+        >
+          <Check size={17} />
+        </button>
+        <button
+          class="icon-btn"
           title="重新加载页面"
           onclick={() => (embedAttempt += 1)}
         >
@@ -356,18 +393,25 @@
         </button>
         <button
           class="icon-btn"
-          title="关闭内嵌浏览"
-          onclick={() => onembedclose?.()}
+          title="复制链接"
+          onclick={() => copyReaderUrl(embedEntry.url)}
         >
-          <X size={16} />
+          {#if copiedUrl}<Check size={15} />{:else}<Copy size={15} />{/if}
         </button>
-        <span class="divider"></span>
         <button
           class="icon-btn"
           title="在系统浏览器中打开"
           onclick={() => onexternal?.(embedEntry.url)}
         >
           <ExternalLink size={16} />
+        </button>
+        <span class="divider"></span>
+        <button
+          class="icon-btn"
+          title="关闭内嵌浏览"
+          onclick={() => onembedclose?.()}
+        >
+          <X size={16} />
         </button>
       </div>
     </div>
@@ -423,6 +467,13 @@
           <Check size={17} />
         </button>
         <span class="divider"></span>
+        <button
+          class="icon-btn"
+          title="复制原文链接"
+          onclick={() => copyReaderUrl(entry.url)}
+        >
+          {#if copiedUrl}<Check size={15} />{:else}<Copy size={15} />{/if}
+        </button>
         <button
           class="icon-btn"
           title="在浏览器中打开原文"

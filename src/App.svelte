@@ -541,19 +541,24 @@
   }
 
   async function setState(field) {
-    if (!selectedEntry) return;
-    const id = selectedEntry.id;
-    const value = !selectedEntry[field];
+    const target = selectedEntry || embedEntry;
+    if (!target) return;
+    const id = target.id;
+    const value = !target[field];
     try {
       await command("update_entry_state", { id, patch: { [field]: value } });
       if (selectedEntry?.id === id)
         selectedEntry = { ...selectedEntry, [field]: value };
+      if (embedEntry?.id === id)
+        embedEntry = { ...embedEntry, [field]: value };
       entries = entries.map((entry) =>
         entry.id === id ? { ...entry, [field]: value } : entry,
       );
       if (field === "starred") {
         if (value) {
-          const item = selectedEntry?.id === id ? selectedEntry : entries.find((e) => e.id === id);
+          const item = (selectedEntry?.id === id ? selectedEntry : null)
+            || (embedEntry?.id === id ? embedEntry : null)
+            || entries.find((e) => e.id === id);
           if (item) {
             starredArticles = [item, ...starredArticles.filter((a) => a.id !== id)];
           }
