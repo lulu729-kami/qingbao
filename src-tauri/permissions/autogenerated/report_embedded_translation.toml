@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-report-embedded-translation"
+description = "Enables the report_embedded_translation command without any pre-configured scope."
+commands.allow = ["report_embedded_translation"]
+
+[[permission]]
+identifier = "deny-report-embedded-translation"
+description = "Denies the report_embedded_translation command without any pre-configured scope."
+commands.deny = ["report_embedded_translation"]

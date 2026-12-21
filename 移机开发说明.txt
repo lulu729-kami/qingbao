@@ -1,0 +1,64 @@
+【本机 2026-12-03 修复说明】
+当前必须使用 npm run build:desktop。原始 handoff/reader-base.exe 缺少 B站涨粉榜原生实现，不能再按下方历史方式 A 打包；构建脚本会拒绝该组合。完整后端已保留央视/LINUX DO/AI/数据库 v5 并合入新版榜单、NewsHub 和独立 Reader 代理。经典静态界面保存在 handoff/classic-dist。本机新产物基底为 handoff/reader-native-base.exe。下方为原始交接说明，未更新的历史路径仅供参考。
+
+暮读 / Reader 源码交接说明
+打包日期：2026-12-02（北京时间）
+
+一、这是哪一个版本
+当前已部署的紧凑资讯布局：主题标签 + 单行筛选；搜索默认显示图标，在同一行展开；时间、类型、排序按需展开。文章标题直接打开阅读，正文展开图标在标题右上方；日期分组可折叠；英文 RSS 默认逐段显示原文与中文译文。保留 B 站涨粉榜、原界面入口与独立阅读面板。
+前端为 Svelte 5 / Vite / JavaScript，后端为 Rust / Tauri 2。
+
+二、包内内容
+src/：当前前端源码。
+src-tauri/：Rust 后端、Tauri 配置、权限、图标和 WebView2 加载资源。
+scripts/：测试、图标和已安装版本的界面更新工具。
+package-lock.json、src-tauri/Cargo.lock：依赖锁文件。
+RSS订阅来源说明.md、Tauri个人信息聚合软件计划书.md：已有文档。
+handoff/current-reader/：本机当前可运行版本，mudu.exe 与 WebView2Loader.dll 放在一起。
+handoff/reader-base.exe：保留原界面的后端基底，用于现有界面更新脚本。
+MANIFEST-SHA256.json：包内文件校验清单。
+不包含 node_modules、编译缓存、临时工作目录、旧输出包或个人阅读数据库。
+
+三、在另一台电脑继续改界面
+解压后进入 mybook 目录，准备好 Node.js 环境，然后执行：
+  npm ci
+  npm run dev
+浏览器预览界面时不会自动取得桌面订阅数据。
+检查并生成前端：
+  npm run check
+  npm run build
+
+四、两种打包方式
+A. 保留本机当前后端与原界面，更新前端（本次实际交付采用的方式）：
+  npm run build
+  node scripts/update-installed-layout.mjs --original handoff/reader-base.exe --output handoff/current-reader/mudu-new.exe
+生成的 mudu-new.exe 与同目录的 WebView2Loader.dll 一起使用。
+不要把已经更新过的 exe 当作 --original；始终使用 handoff/reader-base.exe。
+
+B. 从当前 Rust 源码完整编译：
+准备好 Windows Rust/Tauri 构建环境（Rust 版本至少 1.88、对应 C/C++ 链接工具和 Windows SDK），然后：
+  npm run tauri dev
+或：
+  npm run tauri build
+注意：本机安装版原本比最初拿到的源码新，所以本次曾通过 scripts/update-installed-layout.mjs 更新内嵌前端、保留安装版后端。handoff 中同时保留当前可运行版和后端基底，便于对照验证。完整源码构建后应重新核对原界面入口和所有后端功能；不要仅凭能编译就覆盖参考版本。
+
+五、换电脑的路径差异
+原项目 src-tauri/.cargo/config.toml 写死了 E:\mingw64 与 E:\mudu-target。本压缩包只在打包副本中去掉这些机器专属路径，改用新电脑自己的 Rust 默认配置；原文件保存在 handoff/original-machine-cargo-config.toml。
+原项目 scripts/gnu-env.sh 同样是旧电脑的 E: 盘环境脚本，不要在新电脑直接套用；若使用 GNU 工具链，按新电脑实际安装位置配置。原项目目录中的文件没有因此改动。
+
+六、订阅数据与代理
+个人订阅、文章、已读、收藏等保存在本机数据库，不在本源码包内。若还要搬数据，请另行从软件设置导出 OPML 或数据库备份。
+Reader 已使用自己的代理配置修复 TUN/Fake-IP 刷新问题，不依赖改动 Clash。本机专用配置位置为：
+  HKCU\Software\Mudu\Network\ReaderProxyCompatibilityV1___________
+其中 ProxyEnable 和 ProxyServer 是 Reader 自己的设置；换电脑后请按那台机器的实际网络端口配置，不要照抄旧机器的端口，也不要修改 Clash。
+
+七、已有测试
+前端检查：npm run check
+基础测试：node --conditions=browser --test scripts/news-layout.test.mjs scripts/overview-integration.test.mjs
+DOM 测试需要 jsdom；测试可通过 TRANSLATION_TEST_DEPS 指向额外依赖目录，也可在项目本地安装测试依赖。
+翻译测试：node --experimental-vm-modules --test scripts/translation.test.mjs
+后端测试：在 src-tauri 目录执行 cargo test --lib。
+
+八、明天接着改时可直接告诉助手
+“先读取 移机开发说明.txt 和 RSS订阅来源说明.md。当前源码在这个目录。保留现有紧凑布局、图标操作、标题点击阅读、日期/正文折叠以及英文 RSS 自动双语。只改软件，不改 Clash。handoff/current-reader 是当前可运行参考版；如需保持安装版后端，用 update-installed-layout.mjs 和 handoff/reader-base.exe。”
+

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-test-flaresolverr"
+description = "Enables the test_flaresolverr command without any pre-configured scope."
+commands.allow = ["test_flaresolverr"]
+
+[[permission]]
+identifier = "deny-test-flaresolverr"
+description = "Denies the test_flaresolverr command without any pre-configured scope."
+commands.deny = ["test_flaresolverr"]

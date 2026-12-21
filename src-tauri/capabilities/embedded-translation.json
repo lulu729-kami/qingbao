@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "embedded-translation",
+  "description": "Only translation and translation status are available to embedded remote pages.",
+  "local": false,
+  "webviews": ["site-embed"],
+  "remote": { "urls": ["http://*", "https://*"] },
+  "permissions": ["embedded-translation"]
+}

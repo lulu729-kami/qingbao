@@ -1,0 +1,43 @@
+[package]
+name = "mudu"
+version = "0.1.0"
+description = "A personal, local-first feed reader"
+edition = "2021"
+rust-version = "1.88"
+
+[lib]
+name = "mudu_lib"
+# Desktop only: the staticlib/cdylib targets exist for mobile shells and
+# overwhelm the GNU linker's export table; the rlib is all the bin needs.
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["unstable"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "net", "rt-multi-thread"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "gzip", "stream"] }
+feed-rs = "3"
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+scraper = "0.25"
+ammonia = "4"
+url = "2"
+sha2 = "0.10"
+chrono = "0.4"
+quick-xml = "0.39"
+open = "5"
+fastembed = { version = "7.8.2", default-features = false, features = ["onnx", "ort-download-binaries-native-tls", "hf-hub-native-tls", "onig"] }
+
+[target.'cfg(windows)'.dependencies]
+# Reads the WinINET per-user proxy (Clash Verge system proxy) for feed fetches.
+winreg = "0.52"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+opt-level = "s"
+panic = "abort"

@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "ai-dom-worker"
+description = "Report extracted DOM results from the hidden AI browser worker webview."
+commands.allow = ["report_ai_dom_result"]

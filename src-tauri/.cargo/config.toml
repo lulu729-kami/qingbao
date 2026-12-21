@@ -1,0 +1,3 @@
+# Portable source package: use the Rust toolchain and linker installed locally.
+# The original machine-specific E: drive configuration is preserved in
+# handoff/original-machine-cargo-config.toml.

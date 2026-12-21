@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-translate-html"
+description = "Enables the translate_html command without any pre-configured scope."
+commands.allow = ["translate_html"]
+
+[[permission]]
+identifier = "deny-translate-html"
+description = "Denies the translate_html command without any pre-configured scope."
+commands.deny = ["translate_html"]

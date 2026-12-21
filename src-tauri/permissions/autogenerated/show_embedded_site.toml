@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-show-embedded-site"
+description = "Enables the show_embedded_site command without any pre-configured scope."
+commands.allow = ["show_embedded_site"]
+
+[[permission]]
+identifier = "deny-show-embedded-site"
+description = "Denies the show_embedded_site command without any pre-configured scope."
+commands.deny = ["show_embedded_site"]

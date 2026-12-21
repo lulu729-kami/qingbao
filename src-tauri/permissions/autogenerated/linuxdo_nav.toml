@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-linuxdo-nav"
+description = "Enables the linuxdo_nav command without any pre-configured scope."
+commands.allow = ["linuxdo_nav"]
+
+[[permission]]
+identifier = "deny-linuxdo-nav"
+description = "Denies the linuxdo_nav command without any pre-configured scope."
+commands.deny = ["linuxdo_nav"]

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ai-dom-worker",
+  "description": "Only DOM extraction result reporting is available to the AI worker webview.",
+  "local": false,
+  "webviews": ["ai-dom-worker"],
+  "remote": { "urls": ["http://*", "https://*"] },
+  "permissions": ["ai-dom-worker"]
+}

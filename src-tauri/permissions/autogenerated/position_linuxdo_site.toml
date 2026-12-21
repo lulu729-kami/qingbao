@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-position-linuxdo-site"
+description = "Enables the position_linuxdo_site command without any pre-configured scope."
+commands.allow = ["position_linuxdo_site"]
+
+[[permission]]
+identifier = "deny-position-linuxdo-site"
+description = "Denies the position_linuxdo_site command without any pre-configured scope."
+commands.deny = ["position_linuxdo_site"]

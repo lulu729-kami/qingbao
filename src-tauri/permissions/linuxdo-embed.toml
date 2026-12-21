@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "linuxdo-embed"
+description = "Report extracted DOM results from the embedded LINUX DO webview."
+commands.allow = ["report_ai_dom_result"]

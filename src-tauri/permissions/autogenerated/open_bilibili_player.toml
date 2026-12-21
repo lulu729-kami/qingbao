@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-bilibili-player"
+description = "Enables the open_bilibili_player command without any pre-configured scope."
+commands.allow = ["open_bilibili_player"]
+
+[[permission]]
+identifier = "deny-open-bilibili-player"
+description = "Denies the open_bilibili_player command without any pre-configured scope."
+commands.deny = ["open_bilibili_player"]

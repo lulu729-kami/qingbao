@@ -1,0 +1,5 @@
+{
+  "build": {
+    "frontendDist": "../handoff/classic-dist"
+  }
+}

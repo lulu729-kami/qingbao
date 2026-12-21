@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toggle-embedded-translation"
+description = "Enables the toggle_embedded_translation command without any pre-configured scope."
+commands.allow = ["toggle_embedded_translation"]
+
+[[permission]]
+identifier = "deny-toggle-embedded-translation"
+description = "Denies the toggle_embedded_translation command without any pre-configured scope."
+commands.deny = ["toggle_embedded_translation"]

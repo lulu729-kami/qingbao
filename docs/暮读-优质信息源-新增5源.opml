@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>暮读优质信息源：新增5源</title>
+  </head>
+  <body>
+    <outline text="AI 与研究">
+      <outline type="rss" text="Simon Willison · 文章版" title="Simon Willison · 文章版" xmlUrl="https://simonwillison.net/atom/entries/" htmlUrl="https://simonwillison.net/" muduKind="rss" muduLinkOnly="false" />
+    </outline>
+    <outline text="开发社区">
+      <outline type="rss" text="Cloudflare · 简体中文" title="Cloudflare · 简体中文" xmlUrl="https://blog.cloudflare.com/zh-cn/rss/" htmlUrl="https://blog.cloudflare.com/zh-cn/" muduKind="rss" muduLinkOnly="false" />
+    </outline>
+    <outline text="博客与阅读">
+      <outline type="rss" text="少数派" title="少数派" xmlUrl="https://sspai.com/feed" htmlUrl="https://sspai.com/" muduKind="rss" muduLinkOnly="true" />
+    </outline>
+    <outline text="商业深读">
+      <outline type="rss" text="Stratechery" title="Stratechery" xmlUrl="https://stratechery.com/feed/" htmlUrl="https://stratechery.com/" muduKind="rss" muduLinkOnly="true" />
+    </outline>
+    <outline text="科学深读">
+      <outline type="rss" text="Quanta Magazine" title="Quanta Magazine" xmlUrl="https://www.quantamagazine.org/feed/" htmlUrl="https://www.quantamagazine.org/" muduKind="rss" muduLinkOnly="true" />
+    </outline>
+  </body>
+</opml>

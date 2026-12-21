@@ -1,0 +1,25 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.log
+.DS_Store
+
+# Release artifacts, binaries, and local backups
+release/
+新版/
+.agents/
+legacy-svelte/
+handoff/*.exe
+handoff/current-reader/
+/*.exe
+/*.dll
+*.db
+*.db-wal
+*.db-shm
+*.zip
+*.sha256
+
+# Local secrets & machine-specific notes
+phone_ssh_key_ed25519*
+手机SSH连接说明.md

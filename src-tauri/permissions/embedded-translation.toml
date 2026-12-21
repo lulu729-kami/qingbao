@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "embedded-translation"
+description = "Translate embedded webpage text and report its translation status."
+commands.allow = ["translate_html", "report_embedded_translation", "report_ai_dom_result"]

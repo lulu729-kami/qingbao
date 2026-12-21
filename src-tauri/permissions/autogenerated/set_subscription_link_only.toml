@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-subscription-link-only"
+description = "Enables the set_subscription_link_only command without any pre-configured scope."
+commands.allow = ["set_subscription_link_only"]
+
+[[permission]]
+identifier = "deny-set-subscription-link-only"
+description = "Denies the set_subscription_link_only command without any pre-configured scope."
+commands.deny = ["set_subscription_link_only"]
