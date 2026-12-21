@@ -1128,6 +1128,9 @@ fn extract_html_preview_meta(html: &str, final_url: &str) -> UrlPreviewMeta {
     if title.is_empty() {
         title = pick_text("title");
     }
+    if let Some(stripped) = title.strip_prefix("Paper page - ") {
+        title = stripped.trim().to_owned();
+    }
 
     let raw_video = [
         pick_attr(r#"meta[property="og:video:secure_url"]"#, "content"),
@@ -1152,8 +1155,17 @@ fn extract_html_preview_meta(html: &str, final_url: &str) -> UrlPreviewMeta {
     .unwrap_or_default();
 
     let mut summary = pick_attr(r#"meta[property="og:description"]"#, "content");
+    if summary.eq_ignore_ascii_case("Join the discussion on this paper page") {
+        summary.clear();
+    }
     if summary.is_empty() {
         summary = pick_attr(r#"meta[name="description"]"#, "content");
+        if summary.eq_ignore_ascii_case("Join the discussion on this paper page") {
+            summary.clear();
+        }
+    }
+    if summary.is_empty() {
+        summary = pick_text("main p");
     }
     if summary.chars().count() > 220 {
         summary = format!("{}…", summary.chars().take(220).collect::<String>());

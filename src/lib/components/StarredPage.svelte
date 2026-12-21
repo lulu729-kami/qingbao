@@ -1,7 +1,17 @@
 <script>
   import { Bookmark, ExternalLink, Globe, Plus, Star, Trash2 } from "lucide-svelte";
+  import BilingualTitle from "./BilingualTitle.svelte";
   import { normalizeBookmarkUrl } from "../bookmarks.js";
   import { readableDate } from "../format.js";
+
+  function cleanBookmarkTitle(raw) {
+    return String(raw || "").replace(/^Paper page\s*-\s*/i, "").trim();
+  }
+  function cleanBookmarkSummary(raw) {
+    const s = String(raw || "").trim();
+    if (/^Join the discussion on this paper page$/i.test(s)) return "";
+    return s;
+  }
 
   let {
     bookmarks = [],
@@ -78,27 +88,29 @@
                 class="starred-card-main"
                 onclick={() => onopenbookmark?.(bm)}
               >
-                <div class="starred-card-row">
-                  {#if bm.videoUrl}
-                    <div class="starred-thumb">
-                      <video src={bm.videoUrl} poster={bm.imageUrl || undefined} muted loop playsinline autoplay preload="metadata"></video>
-                      <span class="starred-video-badge">VIDEO</span>
+                {#if bm.videoUrl}
+                  <div class="starred-thumb-large">
+                    <video src={bm.videoUrl} poster={bm.imageUrl || undefined} muted loop playsinline autoplay preload="metadata"></video>
+                    <span class="starred-video-badge">VIDEO</span>
+                  </div>
+                {:else if bm.imageUrl}
+                  <div class="starred-thumb-large">
+                    <img src={bm.imageUrl} alt="" loading="lazy" />
+                  </div>
+                {/if}
+                <div class="starred-card-info">
+                  <div class="starred-card-top">
+                    <Globe size={13} />
+                    <div class="starred-card-title">
+                      <BilingualTitle text={cleanBookmarkTitle(bm.title)} />
                     </div>
-                  {:else if bm.imageUrl}
-                    <div class="starred-thumb">
-                      <img src={bm.imageUrl} alt="" loading="lazy" />
+                  </div>
+                  {#if cleanBookmarkSummary(bm.summary)}
+                    <div class="starred-card-desc">
+                      <BilingualTitle text={cleanBookmarkSummary(bm.summary)} />
                     </div>
                   {/if}
-                  <div class="starred-card-info">
-                    <div class="starred-card-top">
-                      <Globe size={13} />
-                      <strong>{bm.title}</strong>
-                    </div>
-                    {#if bm.summary}
-                      <span class="starred-card-desc">{bm.summary}</span>
-                    {/if}
-                    <span class="starred-card-sub">{bm.url}</span>
-                  </div>
+                  <span class="starred-card-sub">{bm.url}</span>
                 </div>
               </button>
               <button
@@ -133,9 +145,16 @@
                 class="starred-card-main"
                 onclick={() => onopenarticle?.(art)}
               >
+                {#if art.coverUrl}
+                  <div class="starred-thumb-large">
+                    <img src={art.coverUrl} alt="" loading="lazy" />
+                  </div>
+                {/if}
                 <div class="starred-card-top">
                   {#if art.linkOnly}<ExternalLink size={13} />{/if}
-                  <strong>{art.title}</strong>
+                  <div class="starred-card-title">
+                    <BilingualTitle text={art.title} />
+                  </div>
                 </div>
                 <span class="starred-card-sub">
                   {art.sourceTitle || "订阅"} · {readableDate(art.publishedAt)}
@@ -303,28 +322,29 @@
     flex-direction: column;
     gap: 4px;
   }
-  .starred-card-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    min-width: 0;
-  }
-  .starred-thumb {
+  .starred-thumb-large {
     position: relative;
-    width: 88px;
-    height: 58px;
-    flex-shrink: 0;
-    border-radius: 6px;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 200px;
+    border-radius: 8px;
     overflow: hidden;
     background: var(--muted);
     border: 1px solid var(--border);
+    margin-bottom: 6px;
   }
-  .starred-thumb img,
-  .starred-thumb video {
+  .starred-thumb-large img,
+  .starred-thumb-large video {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
+  }
+  .starred-card-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 13.5px;
+    line-height: 1.45;
   }
   .starred-video-badge {
     position: absolute;
@@ -356,16 +376,13 @@
   }
   .starred-card-top {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 6px;
     min-width: 0;
   }
-  .starred-card-top strong {
-    font-size: 13.5px;
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .starred-card-top :global(svg) {
+    flex-shrink: 0;
+    margin-top: 3px;
   }
   .starred-card-sub {
     font-size: 12px;
