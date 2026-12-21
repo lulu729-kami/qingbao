@@ -1273,27 +1273,12 @@
       const quick = typeof args.quick === "boolean" ? args.quick : true;
       const days = typeof args.days === "number" && Number.isFinite(args.days) ? Math.max(1, Math.min(90, Math.round(args.days))) : 30;
       const report = await runLast30DaysResearch(topic, { sources, quick, days });
-      const items = [];
-      const bySource = report?.items_by_source || {};
-      for (const [src, list] of Object.entries(bySource)) {
-        if (!Array.isArray(list)) continue;
-        for (const item of list.slice(0, 5)) {
-          items.push({
-            source: src,
-            title: item?.title || "",
-            url: item?.url || "",
-            author: item?.author || "",
-            publishedAt: item?.published_at || "",
-            snippet: String(item?.snippet || "").slice(0, 260),
-            engagement: item?.engagement || null,
-          });
-        }
-      }
+      const items = extractL30dItems(report).slice(0, 18);
       return {
-        topic: report?.topic || topic,
-        range: report?.range || null,
+        topic: report?.query || report?.topic || topic,
+        windowDays: report?.window_days || days,
         sourceStatus: report?.source_status || {},
-        items: items.slice(0, 18),
+        items,
       };
     }
     return { error: `未知工具：${name}` };
@@ -1579,6 +1564,21 @@
 
   function extractL30dItems(report) {
     const out = [];
+    if (Array.isArray(report?.results)) {
+      for (const item of report.results) {
+        out.push({
+          source: item?.source || "web",
+          title: item?.title || "(无标题)",
+          url: item?.url || "",
+          author: item?.author || "",
+          publishedAt: item?.published_at || "",
+          snippet: String(item?.summary || item?.snippet || "").trim(),
+          engagement: item?.engagement || null,
+          relevanceScore: typeof item?.relevance_score === "number" ? item.relevance_score : null,
+        });
+      }
+      return out;
+    }
     const bySource = report?.items_by_source || {};
     for (const [source, list] of Object.entries(bySource)) {
       if (!Array.isArray(list)) continue;
@@ -1589,8 +1589,9 @@
           url: item?.url || "",
           author: item?.author || "",
           publishedAt: item?.published_at || "",
-          snippet: String(item?.snippet || "").trim(),
+          snippet: String(item?.snippet || item?.summary || "").trim(),
           engagement: item?.engagement || null,
+          relevanceScore: null,
         });
       }
     }
@@ -1620,7 +1621,7 @@
       (it, idx) =>
         `${idx + 1}. [${it.source}] ${it.title} (${it.publishedAt || "未知日期"})\n链接: ${it.url}\n摘要: ${it.snippet.slice(0, 220)}`,
     );
-    const prompt = `以下是通过 last30days 引擎在全网近 ${l30dDays} 天内针对「${l30dReport.topic || l30dTopic}」抓取到的跨平台讨论（共 ${items.length} 条）：\n\n${lines.join("\n\n")}\n\n请帮我用中文整理成一份结构清晰的调研简报，提炼核心共识、争议点与值得关注的一手观点，并保留来源标注。`;
+    const prompt = `以下是通过 last30days 引擎在全网近 ${l30dReport.window_days || l30dDays} 天内针对「${l30dReport.query || l30dReport.topic || l30dTopic}」抓取到的跨平台讨论（共 ${items.length} 条）：\n\n${lines.join("\n\n")}\n\n请帮我用中文整理成一份结构清晰的调研简报，提炼核心共识、争议点与值得关注的一手观点，并保留来源标注。`;
     startNewConversation();
     await sendPrompt(prompt);
   }
@@ -2355,9 +2356,12 @@
         {:else if l30dReport}
           {@const l30dItems = extractL30dItems(l30dReport)}
           <div class="l30d-meta-bar">
-            <span>主题：<strong>{l30dReport.topic || l30dTopic}</strong></span>
-            <span>范围：{l30dReport.range?.from || ""} ~ {l30dReport.range?.to || ""}（近 {l30dDays} 天）</span>
+            <span>主题：<strong>{l30dReport.query || l30dReport.topic || l30dTopic}</strong></span>
+            <span>窗口：近 {l30dReport.window_days || l30dDays} 天</span>
             <span>共 {l30dItems.length} 条结果</span>
+            {#if /[\u4e00-\u9fa5]/.test(l30dTopic)}
+              <span class="l30d-lang-tip">提示：Reddit / HN / GitHub 等英文社区建议改用英文关键词（如 AI coding agents）命中率更高</span>
+            {/if}
           </div>
           {#if l30dItems.length === 0}
             <div class="l30d-empty">近 {l30dDays} 天内暂无命中结果，可以尝试放大天数（如 7 天或 30 天）或改用英文关键词。</div>
@@ -4792,6 +4796,9 @@
     gap: 14px;
     font-size: 12px;
     color: var(--muted-foreground);
+  }
+  .l30d-lang-tip {
+    color: #fbbf24;
   }
   .l30d-list {
     display: flex;
