@@ -44,9 +44,9 @@
   });
 </script>
 
-<span class="bilingual-title" class:is-inline={inline} bind:this={host}>
+<span class="bilingual-title" class:is-inline={inline} class:has-translation={Boolean(english && translated)} bind:this={host}>
   {#if !(english && translated && !showEnglish)}
-    <span class="title-main">{text}</span>
+    <span class="title-main" title={text}>{text}</span>
   {/if}
   {#if english && translated}
     <span class="title-sub" class:only-zh={!showEnglish} lang="zh-CN">{translated}</span>
@@ -68,10 +68,25 @@
     font-weight: 600;
     color: var(--foreground);
   }
+  .bilingual-title:not(.is-inline).has-translation .title-main {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .bilingual-title.is-inline .title-main {
     display: inline;
     font-weight: 400;
     color: color-mix(in srgb, var(--foreground) 85%, var(--muted-foreground));
+  }
+  .bilingual-title.is-inline.has-translation .title-main {
+    display: inline-block;
+    max-width: min(40ch, 52%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
   }
   :global(.dark) .bilingual-title.is-inline .title-main {
     color: #d4d4d4;

@@ -110,11 +110,6 @@
     line-height: 1.65;
     letter-spacing: 0.15px;
     color: var(--foreground);
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
   }
   .entry.read .title-row h3 {
     color: var(--muted-foreground);

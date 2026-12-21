@@ -3,7 +3,7 @@
   "identifier": "embedded-translation",
   "description": "Only translation and translation status are available to embedded remote pages.",
   "local": false,
-  "webviews": ["site-embed"],
+  "webviews": ["site-embed", "hf-papers-embed", "bookmarks-embed"],
   "remote": { "urls": ["http://*", "https://*"] },
   "permissions": ["embedded-translation"]
 }

@@ -969,6 +969,7 @@ async fn show_custom_site(
                 .background_color(Color(23, 23, 23, 255))
                 .focused(false)
                 .zoom_hotkeys_enabled(true)
+                .initialization_script(EMBEDDED_TRANSLATION_SCRIPT)
                 .on_page_load(move |_webview, payload| {
                     let _ = emitter.emit(
                         "custom-site-embed-url",
@@ -1062,6 +1063,19 @@ async fn custom_site_nav(
     }
 }
 
+#[tauri::command]
+async fn custom_site_translate(app: AppHandle, site_id: String) -> Result<(), String> {
+    let (label, _) = custom_site_webview_label(site_id.trim())?;
+    let webview = app.get_webview(label).ok_or("请先打开内嵌网页")?;
+    webview
+        .eval(
+            "if (window.__muduTranslation) { window.__muduTranslation.toggle(); } \
+             else { window.__TAURI_INTERNALS__?.invoke('report_embedded_translation', \
+             {state:'off',message:'网页翻译尚未就绪，请等待页面加载后重试。'}).catch(() => {}); }",
+        )
+        .map_err(|_| "无法启动网页翻译，请等待页面加载后重试".to_owned())
+}
+
 /// Reveal the DOM reader again; the webview stays alive for fast revisit.
 #[tauri::command]
 async fn hide_embedded_site(app: AppHandle) -> Result<(), String> {
@@ -1091,7 +1105,7 @@ async fn report_embedded_translation(
     state: EmbeddedTranslationStatus,
     message: Option<String>,
 ) -> Result<(), String> {
-    if webview.label() != "site-embed" {
+    if !matches!(webview.label(), "site-embed" | "hf-papers-embed" | "bookmarks-embed") {
         return Err("仅内嵌网页可报告翻译状态".into());
     }
     if message.as_ref().is_some_and(|text| text.chars().count() > 500) {
@@ -1693,6 +1707,7 @@ pub fn run() {
             position_custom_site,
             set_custom_site_visible,
             custom_site_nav,
+            custom_site_translate,
         ])
         .setup(|app| {
             let dir = app.path().app_data_dir()?;

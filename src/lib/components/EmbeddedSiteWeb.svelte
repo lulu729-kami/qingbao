@@ -8,6 +8,7 @@
     Copy,
     ExternalLink,
     Home,
+    Languages,
     Plus,
     RefreshCw,
     Star,
@@ -244,6 +245,14 @@
           onfocus={(e) => e.currentTarget.select()}
         />
       </form>
+      <button
+        class="action-icon"
+        title="切换中文翻译（默认自动翻译英文页）"
+        aria-label="切换中文翻译"
+        onclick={() => desktop && command("custom_site_translate", { siteId }).catch((cause) => onnotify?.(errorMessage(cause)))}
+      >
+        <Languages size={14} />
+      </button>
       <button
         class="action-icon"
         class:starred
