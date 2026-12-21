@@ -39,6 +39,8 @@
   import AiSummary from "./lib/components/AiSummary.svelte";
   import AiDockPanel from "./lib/components/AiDockPanel.svelte";
   import LinuxdoWeb from "./lib/components/LinuxdoWeb.svelte";
+  import EmbeddedSiteWeb from "./lib/components/EmbeddedSiteWeb.svelte";
+  import { loadBookmarks, removeBookmarkById, toggleBookmark } from "./lib/bookmarks.js";
   import CommandPalette from "./lib/components/CommandPalette.svelte";
   import { createCard, loadOverview, saveOverview } from "./lib/overview.js";
 
@@ -128,12 +130,21 @@
     ...new Set(
       library.subscriptions
         .map((source) => source.folder || "我的订阅")
-        .filter((folder) => folder !== "LINUX DO"),
+        .filter((folder) => folder !== "LINUX DO" && folder !== "HF Papers" && folder !== "收藏夹"),
     ),
   ]);
+  let webBookmarks = $state(loadBookmarks());
+  function handleToggleBookmark(entry) {
+    const res = toggleBookmark(webBookmarks, entry);
+    webBookmarks = res.list;
+    notify(res.added ? "已加入网页收藏夹" : "已从收藏夹移除");
+  }
+  function handleRemoveBookmark(id) {
+    webBookmarks = removeBookmarkById(webBookmarks, id);
+  }
   function changeTopTopic(value) {
     topic = value;
-    if (value === "LINUX DO") {
+    if (value === "LINUX DO" || value === "HF Papers" || value === "收藏夹") {
       selectedEntry = null;
       embedEntry = null;
       detailVersion++;
@@ -885,9 +896,13 @@
     const activeBrowserLabel =
       overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && topic === "LINUX DO"
         ? "linuxdo-embed"
-        : overviewLayout.mode === "sidebar" && embedEntry
-          ? "site-embed"
-          : null;
+        : overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && topic === "HF Papers"
+          ? "hf-papers-embed"
+          : overviewLayout.mode === "sidebar" && activeView !== "bilibili-rank" && topic === "收藏夹"
+            ? "bookmarks-embed"
+            : overviewLayout.mode === "sidebar" && embedEntry
+              ? "site-embed"
+              : null;
     const slimEntry = selectedEntry
       ? { id: selectedEntry.id, title: selectedEntry.title, url: selectedEntry.url }
       : null;
@@ -1038,6 +1053,8 @@
               <button class:active={topic === group} aria-pressed={topic === group} title={group} onclick={() => changeTopTopic(group)}>{group}</button>
             {/each}
             <button class:active={topic === "LINUX DO"} aria-pressed={topic === "LINUX DO"} title="打开 LINUX DO 网页" onclick={() => changeTopTopic("LINUX DO")}>LINUX DO</button>
+            <button class:active={topic === "HF Papers"} aria-pressed={topic === "HF Papers"} title="打开 Hugging Face Papers" onclick={() => changeTopTopic("HF Papers")}>HF Papers</button>
+            <button class:active={topic === "收藏夹"} aria-pressed={topic === "收藏夹"} title="打开网页收藏夹" onclick={() => changeTopTopic("收藏夹")}>收藏夹</button>
           </nav>
           <div class="top-compact-controls" bind:this={topControlsEl}>
             <section class="top-compact-toolbar" aria-label="信息筛选">
@@ -1096,6 +1113,29 @@
             {:else if topic === "LINUX DO"}
               <LinuxdoWeb
                 overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
+                onbookmark={handleToggleBookmark}
+                onnotify={notify}
+              />
+            {:else if topic === "HF Papers"}
+              <EmbeddedSiteWeb
+                siteId="hf-papers"
+                homeUrl="https://huggingface.co/papers/week/2026-W52"
+                title="Hugging Face Papers"
+                overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
+                bookmarks={webBookmarks}
+                onbookmarktoggle={handleToggleBookmark}
+                onnotify={notify}
+              />
+            {:else if topic === "收藏夹"}
+              <EmbeddedSiteWeb
+                siteId="bookmarks"
+                homeUrl="https://huggingface.co/papers/week/2026-W52"
+                title="网页收藏夹"
+                showBookmarkSidebar={true}
+                overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
+                bookmarks={webBookmarks}
+                onbookmarktoggle={handleToggleBookmark}
+                onbookmarkremove={handleRemoveBookmark}
                 onnotify={notify}
               />
             {:else}

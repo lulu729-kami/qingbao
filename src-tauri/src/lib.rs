@@ -915,6 +915,153 @@ async fn linuxdo_nav(app: AppHandle, action: String, url: Option<String>) -> Res
     }
 }
 
+fn custom_site_webview_label(site_id: &str) -> Result<(&'static str, &'static str), String> {
+    match site_id {
+        "hf-papers" => Ok(("hf-papers-embed", "https://huggingface.co/papers/week/2026-W52")),
+        "bookmarks" => Ok(("bookmarks-embed", "https://huggingface.co/papers/week/2026-W52")),
+        _ => Err("不支持的内嵌站点标识".into()),
+    }
+}
+
+#[tauri::command]
+async fn show_custom_site(
+    app: AppHandle,
+    site_id: String,
+    url: Option<String>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let (label, default_url) = custom_site_webview_label(site_id.trim())?;
+    let bounds = embedded_site_bounds(x, y, width, height)?
+        .ok_or("内嵌区域尺寸无效")?;
+    let target_str = url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_url);
+    let target = network::validated_navigation_url(target_str)?;
+
+    if let Some(existing) = app.get_webview(label) {
+        existing
+            .set_bounds(bounds)
+            .map_err(|error| format!("无法调整内嵌页面区域 · {error}"))?;
+        existing
+            .show()
+            .map_err(|error| format!("无法显示内嵌页面 · {error}"))?;
+        if let Some(requested_url) = url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let current = existing.url().map(|u| u.to_string()).unwrap_or_default();
+            if current != requested_url {
+                let nav_target = network::validated_navigation_url(requested_url)?;
+                let _ = existing.navigate(nav_target);
+            }
+        }
+        return Ok(());
+    }
+
+    let window = app.get_window("main").ok_or("主窗口不存在")?;
+    let emitter = app.clone();
+    let event_site_id = site_id.trim().to_owned();
+    let webview = window
+        .add_child(
+            WebviewBuilder::new(label, WebviewUrl::External(target))
+                .background_color(Color(23, 23, 23, 255))
+                .focused(false)
+                .zoom_hotkeys_enabled(true)
+                .on_page_load(move |_webview, payload| {
+                    let _ = emitter.emit(
+                        "custom-site-embed-url",
+                        serde_json::json!({
+                            "siteId": event_site_id,
+                            "url": payload.url().as_str(),
+                        }),
+                    );
+                    if matches!(payload.event(), PageLoadEvent::Finished) {
+                        let _ = emitter.emit(
+                            "custom-site-embed-loaded",
+                            serde_json::json!({ "siteId": event_site_id }),
+                        );
+                    }
+                })
+                .on_new_window(handle_embedded_new_window),
+            bounds.position,
+            bounds.size,
+        )
+        .map_err(|error| format!("无法创建内嵌页面 · {error}"))?;
+    webview
+        .set_bounds(bounds)
+        .map_err(|error| format!("无法调整内嵌页面区域 · {error}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn position_custom_site(
+    app: AppHandle,
+    site_id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let (label, _) = custom_site_webview_label(site_id.trim())?;
+    let Some(bounds) = embedded_site_bounds(x, y, width, height)? else {
+        return Ok(());
+    };
+    if let Some(webview) = app.get_webview(label) {
+        webview
+            .set_bounds(bounds)
+            .map_err(|error| format!("无法调整内嵌页面区域 · {error}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_custom_site_visible(app: AppHandle, site_id: String, visible: bool) -> Result<(), String> {
+    let (label, _) = custom_site_webview_label(site_id.trim())?;
+    if let Some(webview) = app.get_webview(label) {
+        if visible {
+            webview
+                .show()
+                .map_err(|error| format!("无法显示内嵌页面 · {error}"))?;
+        } else {
+            webview
+                .hide()
+                .map_err(|error| format!("无法隐藏内嵌页面 · {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn custom_site_nav(
+    app: AppHandle,
+    site_id: String,
+    action: String,
+    url: Option<String>,
+) -> Result<(), String> {
+    let (label, default_url) = custom_site_webview_label(site_id.trim())?;
+    let webview = app.get_webview(label).ok_or("内嵌页面尚未打开")?;
+    match action.as_str() {
+        "back" => webview
+            .eval("window.history.back()")
+            .map_err(|e| format!("后退失败 · {e}")),
+        "forward" => webview
+            .eval("window.history.forward()")
+            .map_err(|e| format!("前进失败 · {e}")),
+        "reload" => webview
+            .eval("window.location.reload()")
+            .map_err(|e| format!("刷新失败 · {e}")),
+        "goto" => {
+            let target = network::validated_navigation_url(url.as_deref().unwrap_or(default_url))?;
+            webview
+                .navigate(target)
+                .map_err(|e| format!("跳转失败 · {e}"))
+        }
+        _ => Err("不支持的导航操作".into()),
+    }
+}
+
 /// Reveal the DOM reader again; the webview stays alive for fast revisit.
 #[tauri::command]
 async fn hide_embedded_site(app: AppHandle) -> Result<(), String> {
@@ -1542,6 +1689,10 @@ pub fn run() {
             rag_unload,
             rag_hybrid_search,
             run_last30days_research,
+            show_custom_site,
+            position_custom_site,
+            set_custom_site_visible,
+            custom_site_nav,
         ])
         .setup(|app| {
             let dir = app.path().app_data_dir()?;

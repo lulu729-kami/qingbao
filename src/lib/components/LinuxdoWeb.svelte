@@ -1,9 +1,9 @@
 <script>
   import { listen } from "@tauri-apps/api/event";
-  import { ArrowLeft, ArrowRight, Check, Copy, ExternalLink, Home, RefreshCw } from "lucide-svelte";
+  import { ArrowLeft, ArrowRight, Check, Copy, ExternalLink, Home, RefreshCw, Star } from "lucide-svelte";
   import { command, desktop, errorMessage } from "../api.js";
 
-  let { overlayOpen = false, onnotify } = $props();
+  let { overlayOpen = false, starred = false, onbookmark, onnotify } = $props();
   let host = $state(null);
   let loading = $state(true);
   let error = $state("");
@@ -124,6 +124,16 @@
         onfocus={(e) => e.currentTarget.select()}
       />
     </form>
+    {#if onbookmark}
+      <button
+        class="action-icon"
+        title={starred ? "已收藏（点击取消）" : "加入收藏夹"}
+        aria-label={starred ? "取消收藏" : "加入收藏夹"}
+        onclick={() => onbookmark?.({ title: "", url: currentUrl })}
+      >
+        <Star size={14} fill={starred ? "currentColor" : "none"} />
+      </button>
+    {/if}
     <button class="action-icon" title="复制当前链接" aria-label="复制当前链接" onclick={copyUrl}>
       {#if copied}<Check size={14} />{:else}<Copy size={14} />{/if}
     </button>

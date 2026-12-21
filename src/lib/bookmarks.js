@@ -1,0 +1,128 @@
+export const BOOKMARKS_STORAGE_KEY = "mudu-web-bookmarks-v1";
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   title: string,
+ *   url: string,
+ *   createdAt: number
+ * }} WebBookmark
+ */
+
+/** @type {WebBookmark[]} */
+const DEFAULT_BOOKMARKS = [
+  {
+    id: "hf-papers-2026-w52",
+    title: "Hugging Face Papers (2026-W52)",
+    url: "https://huggingface.co/papers/week/2026-W52",
+    createdAt: 1797840000000,
+  },
+  {
+    id: "linuxdo-home",
+    title: "LINUX DO",
+    url: "https://linux.do/",
+    createdAt: 1797840000001,
+  },
+];
+
+/** @param {string} rawUrl */
+export function normalizeBookmarkUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return "";
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProto);
+    if (parsed.pathname === "/") return `${parsed.origin}/`;
+    return parsed.toString();
+  } catch {
+    return withProto;
+  }
+}
+
+/** @returns {WebBookmark[]} */
+export function loadBookmarks() {
+  if (typeof localStorage === "undefined") return [...DEFAULT_BOOKMARKS];
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+    if (!raw) {
+      saveBookmarks(DEFAULT_BOOKMARKS);
+      return [...DEFAULT_BOOKMARKS];
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...DEFAULT_BOOKMARKS];
+    return parsed
+      .filter((item) => item && typeof item.url === "string" && item.url.trim())
+      .map((item) => ({
+        id: String(item.id || `bm-${Math.random().toString(36).slice(2, 9)}`),
+        title: String(item.title || item.url).trim(),
+        url: normalizeBookmarkUrl(item.url),
+        createdAt: Number(item.createdAt) || Date.now(),
+      }));
+  } catch {
+    return [...DEFAULT_BOOKMARKS];
+  }
+}
+
+/** @param {WebBookmark[]} list */
+export function saveBookmarks(list) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+/**
+ * @param {WebBookmark[]} list
+ * @param {string} url
+ */
+export function isBookmarked(list, url) {
+  const norm = normalizeBookmarkUrl(url);
+  if (!norm) return false;
+  return list.some((item) => normalizeBookmarkUrl(item.url) === norm);
+}
+
+/**
+ * @param {WebBookmark[]} list
+ * @param {{ title?: string, url: string }} entry
+ * @returns {{ list: WebBookmark[], added: boolean }}
+ */
+export function toggleBookmark(list, { title, url }) {
+  const norm = normalizeBookmarkUrl(url);
+  if (!norm) return { list, added: false };
+  const existing = list.find((item) => normalizeBookmarkUrl(item.url) === norm);
+  if (existing) {
+    const next = list.filter((item) => item.id !== existing.id);
+    saveBookmarks(next);
+    return { list: next, added: false };
+  }
+  let displayTitle = String(title || "").trim();
+  if (!displayTitle) {
+    try {
+      const u = new URL(norm);
+      displayTitle = u.hostname + (u.pathname !== "/" ? u.pathname : "");
+    } catch {
+      displayTitle = norm;
+    }
+  }
+  const item = {
+    id: `bm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    title: displayTitle.slice(0, 80),
+    url: norm,
+    createdAt: Date.now(),
+  };
+  const next = [item, ...list];
+  saveBookmarks(next);
+  return { list: next, added: true };
+}
+
+/**
+ * @param {WebBookmark[]} list
+ * @param {string} id
+ */
+export function removeBookmarkById(list, id) {
+  const next = list.filter((item) => item.id !== id);
+  saveBookmarks(next);
+  return next;
+}
