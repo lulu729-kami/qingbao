@@ -481,6 +481,15 @@
         >
           <ExternalLink size={16} />
         </button>
+        <span class="divider"></span>
+        <button
+          class="icon-btn"
+          title="关闭阅读"
+          aria-label="关闭阅读"
+          onclick={() => onback?.()}
+        >
+          <X size={16} />
+        </button>
       </div>
     </div>
     <div class="scroll" use:readerZoom>
