@@ -837,6 +837,7 @@ pub fn hybrid_search_cached(
     )
 }
 
+#[cfg(test)]
 pub fn hybrid_search_with_vector(
     connection: &Connection,
     query: &str,

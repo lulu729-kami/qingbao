@@ -57,7 +57,7 @@ fn live(kind: &str, url: &str) {
     let (url, _) = resolve_new_source(&input(kind, url)).unwrap();
     let source = Source { id: 0, url, kind: kind.into(), etag: None, last_modified: None, allow_private_network: false, failures: 0, flaresolverr_url: None };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    let result = runtime.block_on(fetch_source(&source)).unwrap_or_else(|error| panic!("{kind}: {error}"));
+    let result = runtime.block_on(fetch_source(&source, None)).unwrap_or_else(|error| panic!("{kind}: {error}"));
     let FetchResult::Updated { entries, url, .. } = result else { panic!("A fresh request must return data") };
     assert!(!entries.is_empty(), "No entries from {url}");
     let unique = entries.iter().map(|entry| &entry.external_id).collect::<std::collections::HashSet<_>>();
@@ -94,7 +94,7 @@ fn live_juya_fulltext_from_bilibili_page() {
         etag: None, last_modified: None, allow_private_network: false, failures: 0, flaresolverr_url: None,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    let FetchResult::Updated { entries, url, .. } = runtime.block_on(fetch_source(&source)).unwrap() else { panic!("Expected fresh feed data") };
+    let FetchResult::Updated { entries, url, .. } = runtime.block_on(fetch_source(&source, None)).unwrap() else { panic!("Expected fresh feed data") };
     assert_eq!(url, feeds::JUYA_FEED_URL);
     assert!(!entries.is_empty());
     assert!(entries.iter().all(|entry| entry.url.starts_with("https://daily.juya.uk/issues/") && entry.kind == "article" && entry.bvid.is_none() && entry.published_at > 0));

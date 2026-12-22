@@ -749,7 +749,9 @@ mod tests {
     fn message(role: &str, content: &str) -> AiMessage {
         AiMessage {
             role: role.into(),
-            content: content.into(),
+            content: Some(content.into()),
+            tool_calls: None,
+            tool_call_id: None,
         }
     }
 
@@ -823,23 +825,23 @@ mod tests {
             message("user", "继续"),
         ];
 
-        let openai = request_body("openai", "m", &messages);
+        let openai = request_body("openai", "m", &messages, None);
         assert_eq!(openai["messages"][0]["role"], "system");
         assert_eq!(openai["stream"], true);
 
-        let responses = request_body("responses", "m", &messages);
+        let responses = request_body("responses", "m", &messages, None);
         assert_eq!(responses["instructions"], "你是助手");
         assert_eq!(responses["input"][0]["content"][0]["type"], "input_text");
         assert_eq!(responses["input"][1]["content"][0]["type"], "output_text");
         assert_eq!(responses["stream"], true);
 
-        let anthropic = request_body("anthropic", "m", &messages);
+        let anthropic = request_body("anthropic", "m", &messages, None);
         assert_eq!(anthropic["system"], "你是助手");
         assert_eq!(anthropic["max_tokens"], DEFAULT_MAX_TOKENS);
         assert_eq!(anthropic["messages"].as_array().unwrap().len(), 3);
         assert_eq!(anthropic["stream"], true);
 
-        let gemini = request_body("gemini", "m", &messages);
+        let gemini = request_body("gemini", "m", &messages, None);
         assert_eq!(
             gemini["systemInstruction"]["parts"][0]["text"],
             "你是助手"

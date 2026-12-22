@@ -917,8 +917,8 @@ async fn linuxdo_nav(app: AppHandle, action: String, url: Option<String>) -> Res
 
 fn custom_site_webview_label(site_id: &str) -> Result<(&'static str, &'static str), String> {
     match site_id {
-        "hf-papers" => Ok(("hf-papers-embed", "https://huggingface.co/papers/week/2026-W52")),
-        "bookmarks" => Ok(("bookmarks-embed", "https://huggingface.co/papers/week/2026-W52")),
+        "hf-papers" => Ok(("hf-papers-embed", "https://huggingface.co/papers")),
+        "bookmarks" => Ok(("bookmarks-embed", "https://huggingface.co/papers")),
         _ => Err("不支持的内嵌站点标识".into()),
     }
 }

@@ -41,7 +41,7 @@
   import LinuxdoWeb from "./lib/components/LinuxdoWeb.svelte";
   import EmbeddedSiteWeb from "./lib/components/EmbeddedSiteWeb.svelte";
   import StarredPage from "./lib/components/StarredPage.svelte";
-  import { isBookmarked, loadBookmarks, removeBookmarkById, toggleBookmark, updateBookmarkMeta } from "./lib/bookmarks.js";
+  import { getCurrentHfPapersWeekUrl, isBookmarked, loadBookmarks, removeBookmarkById, toggleBookmark, updateBookmarkMeta } from "./lib/bookmarks.js";
   import CommandPalette from "./lib/components/CommandPalette.svelte";
   import { createCard, loadOverview, saveOverview } from "./lib/overview.js";
 
@@ -135,7 +135,16 @@
         .filter((folder) => !BUILTIN_WEB_TOPICS.has(folder)),
     ),
   ]);
+  const hfPapersHomeUrl = getCurrentHfPapersWeekUrl();
   let webBookmarks = $state(loadBookmarks());
+  $effect(() => {
+    if (desktop && !isAiFloating && dbSettingsLoaded) {
+      command("set_app_setting", {
+        key: "mudu-web-bookmarks-v1",
+        value: JSON.stringify(webBookmarks),
+      }).catch(() => {});
+    }
+  });
   let starredArticles = $state([]);
   async function loadStarredArticles() {
     if (!dataReady) return;
@@ -909,11 +918,13 @@
       "mudu-rsshub-url",
       "mudu-newsnow-url",
       "mudu-github-summary-v2",
+      "mudu-web-bookmarks-v1",
     ];
     try {
       const saved = (await command("get_app_settings")) || {};
       let restoredAi = false;
       let restoredOverview = false;
+      let restoredBookmarks = false;
       for (const key of keys) {
         const dbVal = typeof saved[key] === "string" ? saved[key] : "";
         const localVal = localStorage.getItem(key);
@@ -921,6 +932,7 @@
           localStorage.setItem(key, dbVal);
           if (key === "mudu-ai-store-v1" || key === "mudu-ai-config-v1") restoredAi = true;
           if (key === "mudu-overview-v1") restoredOverview = true;
+          if (key === "mudu-web-bookmarks-v1") restoredBookmarks = true;
           if (key === "mudu-theme") {
             const dark = dbVal !== "light";
             themeDark = dark;
@@ -934,6 +946,7 @@
       }
       if (restoredAi) aiStore = loadAiStore();
       if (restoredOverview) overviewLayout = loadOverview();
+      if (restoredBookmarks) webBookmarks = loadBookmarks();
     } catch {}
     dbSettingsLoaded = true;
   }
@@ -1210,7 +1223,7 @@
             {:else if topic === "HF Papers"}
               <EmbeddedSiteWeb
                 siteId="hf-papers"
-                homeUrl="https://huggingface.co/papers/week/2026-W52"
+                homeUrl={hfPapersHomeUrl}
                 title="Hugging Face Papers"
                 overlayOpen={modal !== "" || overviewLayout.mode !== "sidebar"}
                 bookmarks={webBookmarks}
@@ -1391,7 +1404,9 @@
         {desktop}
         active={overviewLayout.mode === "ai"}
         {topicGroups}
+        bookmarks={webBookmarks}
         bind:aiStore
+        onbookmarktoggle={handleToggleBookmark}
         onopenconfig={() => openSettings("ai")}
         onnotify={notify}
       />

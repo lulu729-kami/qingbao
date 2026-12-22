@@ -1,6 +1,19 @@
 export const BOOKMARKS_STORAGE_KEY = "mudu-web-bookmarks-v1";
 
 /**
+ * Compute the current ISO week URL for Hugging Face Papers (e.g. .../week/2026-W52).
+ * @param {Date} [now]
+ */
+export function getCurrentHfPapersWeekUrl(now = new Date()) {
+  const date = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `https://huggingface.co/papers/week/${date.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+/**
  * @typedef {{
  *   id: string,
  *   title: string,
@@ -15,9 +28,9 @@ export const BOOKMARKS_STORAGE_KEY = "mudu-web-bookmarks-v1";
 /** @type {WebBookmark[]} */
 const DEFAULT_BOOKMARKS = [
   {
-    id: "hf-papers-2026-w52",
-    title: "Hugging Face Papers (2026-W52)",
-    url: "https://huggingface.co/papers/week/2026-W52",
+    id: "hf-papers-current",
+    title: "Hugging Face Papers",
+    url: getCurrentHfPapersWeekUrl(),
     imageUrl: "",
     videoUrl: "",
     summary: "",

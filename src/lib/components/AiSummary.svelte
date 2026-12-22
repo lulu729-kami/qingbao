@@ -24,10 +24,14 @@
     RefreshCw,
     Sparkles,
     Square,
+    Star,
     Trash2,
     Wrench,
     Zap,
   } from "lucide-svelte";
+  import BilingualTitle from "./BilingualTitle.svelte";
+  import { isBookmarked } from "../bookmarks.js";
+  import { clusterAndAnnotateDocs } from "../topic-cluster.js";
   import {
     command,
     errorMessage,
@@ -61,7 +65,9 @@
     desktop = false,
     active = false,
     topicGroups = [],
+    bookmarks = [],
     aiStore = $bindable(loadAiStore()),
+    onbookmarktoggle = undefined,
     onopenconfig,
     onnotify,
   } = $props();
@@ -483,14 +489,16 @@
     const MAX_RAG_BYTES = 92 * 1024;
     const MAX_RAG_DOCS = 80;
     const MAX_EXCERPT_CHARS = 700;
+    const clustered = clusterAndAnnotateDocs(docs);
     const selectedDocs = [];
     let totalBytes = 0;
-    for (const d of docs) {
+    for (const d of clustered) {
       if (selectedDocs.length >= MAX_RAG_DOCS) break;
       const rawBody = String(d.contentExcerpt || d.summary || d.content || "").trim();
       const body = rawBody.length > MAX_EXCERPT_CHARS ? `${rawBody.slice(0, MAX_EXCERPT_CHARS)}…` : rawBody;
       const urlPart = d.url ? ` | 链接：${d.url}` : "";
-      const chunk = `[${selectedDocs.length + 1}] 来源：${d.sourceTitle || "订阅"} | 标题：${d.title} | 时间：${d.publishedAt || "未知"}${urlPart}\n内容：${body || "（外链资讯，暂无正文）"}`;
+      const consensusPart = d.consensusCount >= 2 ? ` | 共识：${d.consensusLabel}（${d.consensusSources.join("、")}）` : "";
+      const chunk = `[${selectedDocs.length + 1}] 来源：${d.sourceTitle || "订阅"}${consensusPart} | 标题：${d.title} | 时间：${d.publishedAt || "未知"}${urlPart}\n内容：${body || "（外链资讯，暂无正文）"}`;
       const chunkBytes = encoder.encode(chunk).length + 2;
       if (totalBytes + chunkBytes > MAX_RAG_BYTES && selectedDocs.length > 0) break;
       selectedDocs.push({ doc: d, chunk });
@@ -1606,7 +1614,32 @@
     try {
       const days = Math.max(1, Math.min(90, Number(l30dDays) || 7));
       l30dDays = days;
-      l30dReport = await runLast30DaysResearch(topic, { days, quick: l30dQuick });
+      let queryTopic = topic;
+      if (/[\u4e00-\u9fa5]/.test(topic) && config.baseUrl?.trim() && config.model?.trim()) {
+        try {
+          let translated = "";
+          await streamAiChat(
+            config,
+            [
+              {
+                role: "system",
+                content: "Convert the user's Chinese search topic into a concise English search query (2-5 words only, no quotes, no explanation).",
+              },
+              { role: "user", content: topic },
+            ],
+            (ev) => {
+              if (ev?.type === "delta" && typeof ev.text === "string") translated += ev.text;
+            },
+          );
+          const cleaned = translated.replace(/["'`\n\r]+/g, " ").trim();
+          if (cleaned && cleaned.length <= 60 && /[A-Za-z]/.test(cleaned)) {
+            queryTopic = cleaned;
+          }
+        } catch {
+          // fallback to original topic
+        }
+      }
+      l30dReport = await runLast30DaysResearch(queryTopic, { days, quick: l30dQuick });
     } catch (err) {
       l30dError = errorMessage(err);
     } finally {
@@ -2377,6 +2410,19 @@
                     {#if item.author}
                       <span class="l30d-author">{item.author}</span>
                     {/if}
+                    {#if item.url && onbookmarktoggle}
+                      {@const bmSaved = isBookmarked(bookmarks, item.url)}
+                      <button
+                        type="button"
+                        class="l30d-star-btn"
+                        class:starred={bmSaved}
+                        title={bmSaved ? "已收藏（点击移除）" : "加入我的收藏"}
+                        aria-label={bmSaved ? "取消收藏" : "加入收藏"}
+                        onclick={() => onbookmarktoggle({ title: item.title, url: item.url })}
+                      >
+                        <Star size={12} fill={bmSaved ? "currentColor" : "none"} />
+                      </button>
+                    {/if}
                   </div>
                   {#if item.url}
                     <button
@@ -2384,11 +2430,13 @@
                       class="l30d-item-title"
                       onclick={() => openExternalUrl(item.url)}
                     >
-                      <span>{item.title}</span>
+                      <BilingualTitle text={item.title} {desktop} />
                       <ExternalLink size={12} />
                     </button>
                   {:else}
-                    <div class="l30d-item-title static">{item.title}</div>
+                    <div class="l30d-item-title static">
+                      <BilingualTitle text={item.title} {desktop} />
+                    </div>
                   {/if}
                   {#if item.snippet}
                     <p class="l30d-snippet">{item.snippet}</p>
@@ -4828,6 +4876,24 @@
     color: #93c5fd;
     font-weight: 600;
     text-transform: uppercase;
+  }
+  .l30d-star-btn {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px;
+    border: none;
+    background: none;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    border-radius: 4px;
+  }
+  .l30d-star-btn:hover {
+    color: var(--foreground);
+  }
+  .l30d-star-btn.starred {
+    color: #f59e0b;
   }
   .l30d-item-title {
     display: inline-flex;
