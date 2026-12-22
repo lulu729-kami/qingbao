@@ -9,6 +9,7 @@ mod hotlists;
 mod linuxdo;
 mod models;
 mod network;
+mod openalex;
 mod opml;
 mod platforms;
 mod rag;
@@ -258,6 +259,9 @@ async fn fetch_source(source: &Source, app: Option<&AppHandle>) -> Result<FetchR
         "cctv" => cctv::fetch_source(
             &source.url, etag, modified, source.allow_private_network,
         ).await,
+        "openalex" => openalex::fetch_source(
+            &source.url, etag, modified, source.allow_private_network,
+        ).await,
         "rss" | "bilibili" => feeds::fetch_feed(
             &source.url, etag, modified, source.allow_private_network,
         ).await,
@@ -299,6 +303,11 @@ async fn scheduler(state: AppState, app: AppHandle) {
 #[tauri::command]
 async fn has_linuxdo_boards(state: State<'_, AppState>) -> Result<bool, String> {
     state.db.call(|connection| db::has_linuxdo_boards(connection)).await
+}
+
+#[tauri::command]
+async fn get_source_health(state: State<'_, AppState>) -> Result<Vec<SourceHealth>, String> {
+    state.db.call(|conn| db::source_health(conn)).await
 }
 
 #[tauri::command]
@@ -475,6 +484,10 @@ fn resolve_new_source(input: &AddSubscription) -> Result<(String, String), Strin
         }
         "cctv" => {
             let (url, title) = cctv::resolve_source(&input.url, input.title.as_deref())?;
+            Ok((url, given_title.unwrap_or(title)))
+        }
+        "openalex" => {
+            let (url, title) = openalex::resolve_source(&input.url, input.title.as_deref())?;
             Ok((url, given_title.unwrap_or(title)))
         }
         "rss" => {
@@ -1790,6 +1803,7 @@ pub fn run() {
             get_bilibili_rank,
             get_github_trending_metrics,
             get_library,
+            get_source_health,
             has_linuxdo_boards,
             list_entries,
             ai_recent_entries,

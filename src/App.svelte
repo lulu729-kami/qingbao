@@ -118,7 +118,7 @@
       }).catch(() => {});
     }
   });
-  let importInput;
+  let importInput = $state(/** @type {HTMLInputElement | null} */ (null));
   let requestVersion = 0;
   let detailVersion = 0;
   let searchTimer;

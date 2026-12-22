@@ -1,5 +1,6 @@
 <script>
   import {
+    Activity,
     CheckCircle2,
     ChevronDown,
     ChevronRight,
@@ -11,6 +12,7 @@
     Moon,
     Palette,
     Plus,
+    RefreshCw,
     Sparkles,
     Sun,
     Trash2,
@@ -18,7 +20,7 @@
     X,
     Zap,
   } from "lucide-svelte";
-  import { errorMessage, fetchAiModels, probeAiConnection } from "../api.js";
+  import { errorMessage, fetchAiModels, getSourceHealth, probeAiConnection } from "../api.js";
   import {
     AI_PRESETS,
     AI_PROTOCOLS,
@@ -47,6 +49,7 @@
   const NAV_ITEMS = [
     { id: "ai", label: "模型与供应商", icon: Sparkles },
     { id: "appearance", label: "外观", icon: Palette },
+    { id: "health", label: "源健康度审计", icon: Activity },
     { id: "data", label: "数据与备份", icon: Database },
   ];
 
@@ -58,6 +61,22 @@
   let probing = $state(false);
   let feedback = $state("");
   let feedbackError = $state("");
+  let healthRows = $state(/** @type {any[]} */ ([]));
+  let healthLoading = $state(false);
+  let healthError = $state("");
+
+  async function loadSourceHealth() {
+    if (!desktop) return;
+    healthLoading = true;
+    healthError = "";
+    try {
+      healthRows = (await getSourceHealth()) || [];
+    } catch (err) {
+      healthError = errorMessage(err);
+    } finally {
+      healthLoading = false;
+    }
+  }
 
   /** @type {"edit" | "new" | null} */
   let editorMode = $state(null);
@@ -74,10 +93,16 @@
 
   $effect(() => {
     if (open) {
-      activeTab = initialTab === "data" || initialTab === "appearance" ? initialTab : "ai";
+      activeTab = initialTab === "data" || initialTab === "appearance" || initialTab === "health" ? initialTab : "ai";
       editorMode = null;
       feedback = "";
       feedbackError = "";
+    }
+  });
+
+  $effect(() => {
+    if (open && activeTab === "health" && desktop) {
+      loadSourceHealth();
     }
   });
 
@@ -658,7 +683,7 @@
                   </div>
                 </div>
               </div>
-            {:else}
+            {:else if activeTab === "data"}
               <p class="pane-desc">导入导出 OPML 订阅源，或创建本地 SQLite 数据库完整备份。</p>
               <div class="settings-group">
                 <h3>订阅列表</h3>
@@ -724,6 +749,65 @@
                   {#if appInfo}<p class="data-path">{appInfo.dataDir}</p>{/if}
                 </div>
               </div>
+            {:else if activeTab === "health"}
+              <div class="settings-group">
+                <div class="health-head">
+                  <div>
+                    <h3>近 30 天馆藏审计与源健康度</h3>
+                    <p class="health-sub">统计各订阅源的更新量、跨源去重独有率、打开率与抓取异常，方便剔除失效或高重复噪音源。</p>
+                  </div>
+                  <Button variant="outline" size="sm" disabled={!desktop || healthLoading} onclick={loadSourceHealth}>
+                    {#if healthLoading}<LoaderCircle size={13} class="spin" />{:else}<RefreshCw size={13} />{/if}
+                    <span>刷新</span>
+                  </Button>
+                </div>
+                {#if !desktop}
+                  <div class="settings-card"><div class="card-row"><span class="card-info"><span>源健康度审计仅在桌面端可用。</span></span></div></div>
+                {:else if healthError}
+                  <p class="status-msg err" role="alert">{healthError}</p>
+                {:else if healthRows.length === 0 && !healthLoading}
+                  <div class="settings-card"><div class="card-row"><span class="card-info"><span>暂无订阅源数据。</span></span></div></div>
+                {:else}
+                  <div class="health-table-wrap">
+                    <table class="health-table">
+                      <thead>
+                        <tr>
+                          <th>订阅源</th>
+                          <th>状态</th>
+                          <th>30天新增</th>
+                          <th>独有率</th>
+                          <th>打开率</th>
+                          <th>收藏</th>
+                          <th>失败</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {#each healthRows as row (row.id)}
+                          <tr>
+                            <td class="health-title">
+                              <strong>{row.title}</strong>
+                              <span>{row.kind}{row.folder ? ` · ${row.folder}` : ""}</span>
+                              {#if row.lastError}
+                                <small class="health-err">{row.lastError}</small>
+                              {/if}
+                            </td>
+                            <td>
+                              <span class={`health-badge ${row.status}`}>
+                                {row.status === "warning" ? "异常" : row.status === "stale" ? "停更" : row.status === "noisy" ? "高重复" : "健康"}
+                              </span>
+                            </td>
+                            <td>{row.recentCount}</td>
+                            <td>{Math.round((row.uniqueRatio || 0) * 100)}%</td>
+                            <td>{Math.round((row.openRate || 0) * 100)}%</td>
+                            <td>{row.starredCount}</td>
+                            <td>{row.failures}</td>
+                          </tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  </div>
+                {/if}
+              </div>
             {/if}
           </div>
         {/key}
@@ -733,6 +817,91 @@
 {/if}
 
 <style>
+  .health-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .health-head h3 {
+    margin: 0 0 4px;
+  }
+  .health-sub {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .health-table-wrap {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: auto;
+    background: var(--card);
+  }
+  .health-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .health-table th,
+  .health-table td {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .health-table th {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .health-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .health-title {
+    white-space: normal !important;
+    min-width: 190px;
+  }
+  .health-title strong {
+    display: block;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .health-title span {
+    display: block;
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+  .health-err {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: #ef4444;
+    word-break: break-word;
+  }
+  .health-badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .health-badge.healthy {
+    background: rgba(69, 185, 137, 0.16);
+    color: #45b989;
+  }
+  .health-badge.warning {
+    background: rgba(239, 68, 68, 0.16);
+    color: #f87171;
+  }
+  .health-badge.stale {
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--muted-foreground);
+  }
+  .health-badge.noisy {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+  }
   .settings-fullscreen {
     position: fixed;
     inset: 0;

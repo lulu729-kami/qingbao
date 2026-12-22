@@ -2,7 +2,7 @@
 identifier = "library"
 description = "Feed library commands available to the local main window."
 commands.allow = [
-  "get_library", "get_github_trending_metrics", "get_bilibili_rank", "has_linuxdo_boards", "list_entries", "ai_recent_entries", "get_entry", "add_subscription",
+  "get_library", "get_source_health", "get_github_trending_metrics", "get_bilibili_rank", "has_linuxdo_boards", "list_entries", "ai_recent_entries", "get_entry", "add_subscription",
   "update_entry_state", "delete_subscription", "set_subscription_link_only", "update_subscription",
   "refresh_subscription", "refresh_all", "save_progress", "open_bilibili_player",
   "open_external", "show_embedded_site", "position_embedded_site",

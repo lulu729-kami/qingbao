@@ -705,9 +705,6 @@
     background: var(--border);
     margin: 0 8px;
   }
-  .mobile-back {
-    display: none;
-  }
 
   .scroll {
     flex: 1;
@@ -1028,9 +1025,6 @@
     }
   }
   @media (max-width: 830px) {
-    .mobile-back {
-      display: inline-flex;
-    }
     .toolbar {
       height: 56px;
     }

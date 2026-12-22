@@ -1,6 +1,6 @@
 <script>
   import { tick } from "svelte";
-  import { AlertCircle, Compass, Flame, Github, Globe, LoaderCircle, Newspaper, Plus, Rss, Video } from "lucide-svelte";
+  import { AlertCircle, BookOpen, Compass, Flame, Github, Globe, LoaderCircle, Newspaper, Plus, Rss, Video } from "lucide-svelte";
   import { githubDiscoveryQuery, hackerNewsBoards, linuxdoPresets, newsnowSources, sources } from "../sources.js";
   import SourceCatalog from "./SourceCatalog.svelte";
   import Button from "./ui/Button.svelte";
@@ -37,6 +37,7 @@
     { value: "github", label: "GitHub 项目", icon: Github },
     { value: "hackernews", label: "Hacker News", icon: Newspaper },
     { value: "newsnow", label: "热榜聚合", icon: Flame },
+    { value: "openalex", label: "OpenAlex 学术", icon: BookOpen },
   ];
   const modeOptions = [
     { value: "catalog", label: "推荐来源" },
@@ -177,6 +178,8 @@
           ? "Hacker News 榜单"
           : kind === "newsnow"
           ? "热榜来源"
+          : kind === "openalex"
+          ? "检索主题或 OpenAlex API 地址"
           : "网站或订阅地址"}
       </Label>
       {#if kind === "hackernews"}
@@ -204,6 +207,8 @@
             ? "/v2ex/topics/hot"
             : kind === "github"
             ? githubMode === "search" ? "is:public 或 topic:machine-learning" : "tauri-apps/tauri 或 https://github.com/owner/repo"
+            : kind === "openalex"
+            ? "LLM agent 或 https://api.openalex.org/works?..."
             : "https://example.com/feed.xml"}
         />
       {/if}
@@ -223,6 +228,8 @@
         ? "直接连接 Hacker News 官方 API，获取榜单、分数与评论数，无需配置密钥。默认点开条目阅读原网页。"
         : kind === "newsnow"
         ? "通过 NewsNow 聚合 API 获取热榜，支持公共或自建实例。榜单可能来自缓存，来源不可用时会显示刷新错误。"
+        : kind === "openalex"
+        ? "直连 OpenAlex 开放学术目录 API，默认拉取最近预印本与数据集（含作者、被引数与还原摘要），无需密钥即可参与本地 RAG 与简报。"
         : "支持 RSS、Atom 和 JSON Feed，也可以尝试自动发现网站的订阅。NewsHub 资讯页、日报页可直接粘贴，保留所选主题。"}
     </p>
 

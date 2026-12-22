@@ -31,7 +31,7 @@
   } from "lucide-svelte";
   import BilingualTitle from "./BilingualTitle.svelte";
   import { isBookmarked } from "../bookmarks.js";
-  import { clusterAndAnnotateDocs } from "../topic-cluster.js";
+  import { clusterAndAnnotateDocs, rerankWithMMR } from "../topic-cluster.js";
   import {
     command,
     errorMessage,
@@ -49,7 +49,7 @@
   import { getActiveAiConfig, getActiveProvider, loadAiStore } from "../ai-config.js";
   import {
     buildStandaloneBriefingHtml,
-    enrichBriefingWithMedia,
+    enrichBriefingWithConsensus,
     getBriefingStats,
     parseBriefingJson,
   } from "../briefing.js";
@@ -181,7 +181,7 @@
   let totalModelMs = $state(0);
   let totalToolMs = $state(0);
   let lastTtftMs = $state(/** @type {number | null} */ (null));
-  let scrollHost;
+  let scrollHost = $state(/** @type {HTMLElement | null} */ (null));
 
   const MAX_CONTEXT_TOKENS = 128000;
 
@@ -431,7 +431,8 @@
     return interleaved;
   }
 
-  let digestState = $state(loadAutoBriefingState());
+  const initialDigestState = loadAutoBriefingState();
+  let digestState = $state(initialDigestState);
   let digestViewOpen = $state(false);
   let last30daysViewOpen = $state(false);
   let l30dTopic = $state("");
@@ -440,7 +441,7 @@
   let l30dRunning = $state(false);
   let l30dError = $state("");
   let l30dReport = $state(/** @type {any} */ (null));
-  let selectedReportId = $state(digestState.reports[0]?.id || "");
+  let selectedReportId = $state(initialDigestState.reports[0]?.id || "");
   let digestRunning = $state(false);
   let digestProgressChars = $state(0);
   let digestRawView = $state(false);
@@ -490,7 +491,10 @@
     const MAX_RAG_BYTES = 92 * 1024;
     const MAX_RAG_DOCS = 80;
     const MAX_EXCERPT_CHARS = 700;
-    const clustered = clusterAndAnnotateDocs(docs);
+    const clustered = rerankWithMMR(clusterAndAnnotateDocs(docs), {
+      lambda: 0.72,
+      limit: MAX_RAG_DOCS,
+    });
     const selectedDocs = [];
     let totalBytes = 0;
     for (const d of clustered) {
@@ -557,7 +561,7 @@
       if (!rawParsed) {
         throw new Error("模型返回内容未能解析为简报结构");
       }
-      const parsed = enrichBriefingWithMedia(
+      const parsed = enrichBriefingWithConsensus(
         rawParsed,
         selectedDocs.map((s) => s.doc),
       );
@@ -2222,45 +2226,6 @@
                           {#if item.summary}
                             <p class="briefing-row-summary">{item.summary}</p>
                           {/if}
-                          {#if item.videoUrl}
-                            <div class="briefing-media">
-                              <video
-                                controls
-                                preload="metadata"
-                                poster={item.coverUrl || undefined}
-                                src={item.videoUrl}
-                              ></video>
-                            </div>
-                          {:else if item.coverUrl}
-                            <div class="briefing-media">
-                              <button
-                                type="button"
-                                class="briefing-media-btn"
-                                onclick={() =>
-                                  item.bvid && desktop
-                                    ? command("open_bilibili_player", { bvid: item.bvid, title: item.title }).catch(() => openExternalUrl(`https://www.bilibili.com/video/${item.bvid}`))
-                                    : openBriefingArticle(item)}
-                              >
-                                <img src={item.coverUrl} alt="" loading="lazy" />
-                                {#if item.bvid}
-                                  <span class="briefing-play-badge">▶ B站视频</span>
-                                {/if}
-                              </button>
-                            </div>
-                          {:else if item.bvid}
-                            <div class="briefing-media">
-                              <button
-                                type="button"
-                                class="briefing-bvid-btn"
-                                onclick={() =>
-                                  desktop
-                                    ? command("open_bilibili_player", { bvid: item.bvid, title: item.title }).catch(() => openExternalUrl(`https://www.bilibili.com/video/${item.bvid}`))
-                                    : openExternalUrl(`https://www.bilibili.com/video/${item.bvid}`)}
-                              >
-                                <span>▶ 播放 B站视频（{item.bvid}）</span>
-                              </button>
-                            </div>
-                          {/if}
                           {#if item.source || item.url}
                             <div class="briefing-row-meta">
                               {#if item.source}
@@ -2824,7 +2789,7 @@
                       msg.ragInfo?.items?.length
                         ? msg.ragInfo.items
                         : (messages.find((m) => m.ragInfo?.items?.length)?.ragInfo?.items ?? [])}
-                    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+                    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
                     <div
                       class="md-body"
                       onclick={(e) => handleCitationClick(e, convCitations)}
@@ -4370,63 +4335,6 @@
     color: var(--translation-color, #45b989);
     border: 1px solid rgba(69, 185, 137, 0.35);
     font-weight: 500;
-  }
-  .briefing-media {
-    margin: 6px 0 4px;
-    border-radius: 8px;
-    overflow: hidden;
-    border: 1px solid var(--border);
-    background: #0d0d0d;
-    max-width: 560px;
-  }
-  .briefing-media video {
-    display: block;
-    width: 100%;
-    max-height: 280px;
-    background: #000;
-  }
-  .briefing-media-btn {
-    position: relative;
-    display: block;
-    width: 100%;
-    padding: 0;
-    border: none;
-    background: none;
-    cursor: pointer;
-  }
-  .briefing-media-btn img {
-    display: block;
-    width: 100%;
-    max-height: 260px;
-    object-fit: cover;
-  }
-  .briefing-play-badge {
-    position: absolute;
-    right: 10px;
-    bottom: 10px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.78);
-    color: #fff;
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .briefing-bvid-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    padding: 10px 14px;
-    border: none;
-    background: rgba(251, 114, 153, 0.12);
-    color: #fb7299;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-    text-align: left;
-  }
-  .briefing-bvid-btn:hover {
-    background: rgba(251, 114, 153, 0.2);
   }
   .briefing-row-meta {
     display: flex;

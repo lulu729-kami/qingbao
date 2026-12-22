@@ -346,7 +346,6 @@
   .article-expand :global(svg){width:13px;height:13px;transform:rotate(-90deg)}.article-expand.open :global(svg){transform:none}
   .article-expand.github-expand :global(svg){transform:none}.article-expand.github-expand.open :global(svg){transform:rotate(180deg)}
   .entry-meta{padding-right:24px}
-  .summary{font-size:14px;line-height:1.6;color:var(--hub-summary);margin:5px 0 0;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   .article-grid.two-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
   .github-dual-board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
   .github-col{min-width:0}

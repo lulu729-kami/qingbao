@@ -193,3 +193,22 @@ pub struct CleanupReport {
     pub before_bytes: u64,
     pub after_bytes: u64,
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceHealth {
+    pub id: i64,
+    pub title: String,
+    pub kind: String,
+    pub folder: String,
+    pub total_count: i64,
+    pub recent_count: i64,
+    pub unique_ratio: f64,
+    pub read_count: i64,
+    pub starred_count: i64,
+    pub open_rate: f64,
+    pub failures: i64,
+    pub last_error: Option<String>,
+    pub last_successful_at: Option<i64>,
+    pub status: String,
+}

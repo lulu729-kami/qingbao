@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-show-custom-site"
+description = "Enables the show_custom_site command without any pre-configured scope."
+commands.allow = ["show_custom_site"]
+
+[[permission]]
+identifier = "deny-show-custom-site"
+description = "Denies the show_custom_site command without any pre-configured scope."
+commands.deny = ["show_custom_site"]

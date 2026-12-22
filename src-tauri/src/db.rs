@@ -700,6 +700,96 @@ pub fn compact_database(connection: &mut Connection) -> Result<(usize, u64, u64)
     Ok((orphan_states, before_bytes, after_bytes))
 }
 
+/// Collection Auditing & Weeding: compute per-source 30-day health, uniqueness, and engagement metrics.
+pub fn source_health(connection: &Connection) -> Result<Vec<crate::models::SourceHealth>, String> {
+    let cutoff = chrono::Utc::now().timestamp() - 30 * 86_400;
+    let mut stmt = connection
+        .prepare(
+            "SELECT
+                s.id,
+                s.title,
+                s.kind,
+                s.folder,
+                COUNT(e.id) AS total_count,
+                SUM(CASE WHEN e.published_at >= ?1 THEN 1 ELSE 0 END) AS recent_count,
+                SUM(CASE WHEN e.published_at >= ?1 AND st.read = 1 THEN 1 ELSE 0 END) AS read_count,
+                SUM(CASE WHEN e.published_at >= ?1 AND st.starred = 1 THEN 1 ELSE 0 END) AS starred_count,
+                COUNT(DISTINCT CASE WHEN e.published_at >= ?1 THEN NULLIF(e.url, '') END) AS distinct_recent_urls,
+                SUM(CASE WHEN e.published_at >= ?1 AND e.url != '' AND EXISTS (
+                    SELECT 1 FROM entries e2
+                    WHERE e2.url = e.url AND e2.subscription_id != s.id
+                ) THEN 1 ELSE 0 END) AS dup_recent_count,
+                s.failures,
+                s.last_error,
+                s.last_successful_at
+             FROM subscriptions s
+             LEFT JOIN entries e ON e.subscription_id = s.id
+             LEFT JOIN entry_state st ON st.entry_id = e.id
+             GROUP BY s.id
+             ORDER BY s.failures DESC, recent_count DESC, s.title ASC",
+        )
+        .map_err(sql_error)?;
+
+    let rows = stmt
+        .query_map(params![cutoff], |row| {
+            let total_count: i64 = row.get(4)?;
+            let recent_count: i64 = row.get::<_, Option<i64>>(5)?.unwrap_or(0);
+            let read_count: i64 = row.get::<_, Option<i64>>(6)?.unwrap_or(0);
+            let starred_count: i64 = row.get::<_, Option<i64>>(7)?.unwrap_or(0);
+            let _distinct_recent_urls: i64 = row.get::<_, Option<i64>>(8)?.unwrap_or(0);
+            let dup_recent_count: i64 = row.get::<_, Option<i64>>(9)?.unwrap_or(0);
+            let failures: i64 = row.get::<_, Option<i64>>(10)?.unwrap_or(0);
+            let last_error: Option<String> = row.get(11)?;
+            let last_successful_at: Option<i64> = row.get(12)?;
+
+            let unique_ratio = if recent_count > 0 {
+                ((recent_count - dup_recent_count).max(0) as f64) / (recent_count as f64)
+            } else {
+                1.0
+            };
+            let open_rate = if recent_count > 0 {
+                (read_count as f64) / (recent_count as f64)
+            } else {
+                0.0
+            };
+
+            let status = if failures >= 3 || (failures > 0 && last_error.is_some()) {
+                "warning"
+            } else if recent_count == 0 {
+                "stale"
+            } else if recent_count >= 5 && unique_ratio < 0.5 {
+                "noisy"
+            } else {
+                "healthy"
+            }
+            .to_owned();
+
+            Ok(crate::models::SourceHealth {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                kind: row.get(2)?,
+                folder: row.get(3)?,
+                total_count,
+                recent_count,
+                unique_ratio,
+                read_count,
+                starred_count,
+                open_rate,
+                failures,
+                last_error,
+                last_successful_at,
+                status,
+            })
+        })
+        .map_err(sql_error)?;
+
+    let mut out = Vec::new();
+    for item in rows {
+        out.push(item.map_err(sql_error)?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -903,6 +903,75 @@ pub fn hybrid_search_with_vector(
     )
 }
 
+/// Pure Reciprocal Rank Fusion (RRF, Cormack et al. 2009) across two ranked ID lists.
+/// Returns `(id, rrf_score, vector_score, vector_rank, bm25_rank)` sorted descending by `rrf_score`.
+pub fn fuse_rrf_rankings(
+    vector_scored: &[(i64, f32)],
+    bm25_ids: &[i64],
+    k: f64,
+) -> Vec<(i64, f64, Option<f32>, Option<usize>, Option<usize>)> {
+    struct Acc {
+        rrf_score: f64,
+        vector_score: Option<f32>,
+        vector_rank: Option<usize>,
+        bm25_rank: Option<usize>,
+    }
+
+    let mut fused: HashMap<i64, Acc> = HashMap::new();
+    for (rank0, (chunk_id, sim)) in vector_scored.iter().enumerate() {
+        let rank = rank0 + 1;
+        let entry = fused.entry(*chunk_id).or_insert(Acc {
+            rrf_score: 0.0,
+            vector_score: None,
+            vector_rank: None,
+            bm25_rank: None,
+        });
+        entry.rrf_score += 1.0 / (k + rank as f64);
+        entry.vector_score = Some(*sim);
+        entry.vector_rank = Some(rank);
+    }
+    for (rank0, chunk_id) in bm25_ids.iter().enumerate() {
+        let rank = rank0 + 1;
+        let entry = fused.entry(*chunk_id).or_insert(Acc {
+            rrf_score: 0.0,
+            vector_score: None,
+            vector_rank: None,
+            bm25_rank: None,
+        });
+        entry.rrf_score += 1.0 / (k + rank as f64);
+        entry.bm25_rank = Some(rank);
+    }
+
+    let mut out: Vec<(i64, f64, Option<f32>, Option<usize>, Option<usize>)> = fused
+        .into_iter()
+        .map(|(id, a)| (id, a.rrf_score, a.vector_score, a.vector_rank, a.bm25_rank))
+        .collect();
+    out.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    out
+}
+
+/// General N-way Reciprocal Rank Fusion helper for multi-query or multi-source fan-out.
+#[allow(dead_code)]
+pub fn fuse_multi_rrf(lists: &[Vec<i64>], k: f64) -> Vec<(i64, f64)> {
+    let mut scores: HashMap<i64, f64> = HashMap::new();
+    for list in lists {
+        for (rank0, id) in list.iter().enumerate() {
+            *scores.entry(*id).or_insert(0.0) += 1.0 / (k + (rank0 + 1) as f64);
+        }
+    }
+    let mut out: Vec<(i64, f64)> = scores.into_iter().collect();
+    out.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    out
+}
+
 fn hybrid_search_fuse_and_fetch(
     connection: &Connection,
     clean_query: &str,
@@ -1003,44 +1072,7 @@ fn hybrid_search_fuse_and_fetch(
     }
 
     // 3. Reciprocal Rank Fusion (RRF)
-    struct RrfEntry {
-        rrf_score: f64,
-        vector_score: Option<f32>,
-        vector_rank: Option<usize>,
-        bm25_rank: Option<usize>,
-    }
-
-    let mut fused: HashMap<i64, RrfEntry> = HashMap::new();
-    for (rank0, (chunk_id, sim)) in vector_scored.iter().enumerate() {
-        let rank = rank0 + 1;
-        let entry = fused.entry(*chunk_id).or_insert(RrfEntry {
-            rrf_score: 0.0,
-            vector_score: None,
-            vector_rank: None,
-            bm25_rank: None,
-        });
-        entry.rrf_score += 1.0 / (RRF_K + rank as f64);
-        entry.vector_score = Some(*sim);
-        entry.vector_rank = Some(rank);
-    }
-    for (rank0, chunk_id) in bm25_ids.iter().enumerate() {
-        let rank = rank0 + 1;
-        let entry = fused.entry(*chunk_id).or_insert(RrfEntry {
-            rrf_score: 0.0,
-            vector_score: None,
-            vector_rank: None,
-            bm25_rank: None,
-        });
-        entry.rrf_score += 1.0 / (RRF_K + rank as f64);
-        entry.bm25_rank = Some(rank);
-    }
-
-    let mut ranked_chunks: Vec<(i64, RrfEntry)> = fused.into_iter().collect();
-    ranked_chunks.sort_by(|a, b| {
-        b.1.rrf_score
-            .partial_cmp(&a.1.rrf_score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let ranked_chunks = fuse_rrf_rankings(&vector_scored, &bm25_ids, RRF_K);
 
     // 4. Parent-Child Retrieval with recency & entity-grounding rerank
     let mut hits = Vec::new();
@@ -1050,7 +1082,7 @@ fn hybrid_search_fuse_and_fetch(
     let now_ts = chrono::Utc::now().timestamp();
     let entity_terms = extract_entity_terms(clean_query);
 
-    for (chunk_id, info) in ranked_chunks {
+    for (chunk_id, rrf_score, vector_score, vector_rank, bm25_rank) in ranked_chunks {
         if hits.len() >= rerank_pool {
             break;
         }
@@ -1061,7 +1093,7 @@ fn hybrid_search_fuse_and_fetch(
             continue;
         }
         let reranked_score = compute_rerank_score(
-            info.rrf_score,
+            rrf_score,
             meta.published_at,
             now_ts,
             &meta.title,
@@ -1079,9 +1111,9 @@ fn hybrid_search_fuse_and_fetch(
             parent_content: meta.parent_content,
             matched_chunk: meta.chunk_content,
             rrf_score: reranked_score,
-            vector_score: info.vector_score,
-            vector_rank: info.vector_rank,
-            bm25_rank: info.bm25_rank,
+            vector_score,
+            vector_rank,
+            bm25_rank,
         });
     }
 
@@ -1352,5 +1384,20 @@ mod tests {
         );
         assert!(recent_hit > stale_hit);
         assert!(stale_hit > miss_hit);
+    }
+
+    #[test]
+    fn fuse_rrf_rankings_rewards_overlap_and_breaks_ties_deterministically() {
+        let vec_ranks = vec![(10, 0.9), (20, 0.8), (30, 0.7)];
+        let bm25_ranks = vec![20, 40, 10];
+        let fused = fuse_rrf_rankings(&vec_ranks, &bm25_ranks, 60.0);
+        assert_eq!(fused[0].0, 20);
+        assert_eq!(fused[0].3, Some(2));
+        assert_eq!(fused[0].4, Some(1));
+        assert_eq!(fused[1].0, 10);
+        assert!(fused[0].1 > fused[1].1);
+
+        let multi = fuse_multi_rrf(&[vec![1, 2, 3], vec![2, 3, 4], vec![2, 5]], 60.0);
+        assert_eq!(multi[0].0, 2);
     }
 }

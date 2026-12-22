@@ -2,7 +2,7 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
-                "get_bilibili_rank", "get_library", "has_linuxdo_boards",
+                "get_bilibili_rank", "get_library", "get_source_health", "has_linuxdo_boards",
                 "list_entries", "ai_recent_entries", "get_entry",
                 "add_subscription", "update_entry_state", "delete_subscription",
                 "set_subscription_link_only", "update_subscription", "refresh_subscription",

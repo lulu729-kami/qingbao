@@ -62,8 +62,6 @@
   .github-summary{min-width:0;margin-top:5px;font-size:14px;line-height:1.6}
   p{margin:0}
   .original{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted-foreground)}
-  .original.can-toggle{cursor:pointer}
-  .original.can-toggle:hover{color:var(--foreground)}
   .translated{margin-top:3px;color:var(--translation-color, #45b989) !important}
   .translated,.existing-summary{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   .existing-summary{color:var(--hub-summary)}

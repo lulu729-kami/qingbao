@@ -191,6 +191,11 @@ export async function hybridSearchLocalArticles(
   });
 }
 
+export async function getSourceHealth() {
+  if (!desktop) return [];
+  return invoke("get_source_health");
+}
+
 export async function runLast30DaysResearch(
   topic,
   { sources = null, quick = true, days = 30 } = {},
