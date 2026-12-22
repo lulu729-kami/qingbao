@@ -285,7 +285,7 @@
     const items = [
       { id: "mode:overview", group: "模式", label: "切换到总览主页", keywords: "overview home", run: () => setDisplayMode("overview") },
       { id: "mode:sidebar", group: "模式", label: "切换到侧边栏阅读", keywords: "sidebar reader", run: () => setDisplayMode("sidebar") },
-      { id: "mode:ai", group: "模式", label: "切换到 AI 总结工作台", keywords: "ai summary rag", run: () => setDisplayMode("ai") },
+      { id: "mode:ai", group: "模式", label: "切换到 AI 工作台", keywords: "ai summary rag", run: () => setDisplayMode("ai") },
       { id: "action:search", group: "操作", label: "搜索文章关键词", hint: "Ctrl+K", keywords: "search", run: () => { setDisplayMode("sidebar"); tick().then(() => openTopSearch()); } },
       { id: "action:theme", group: "操作", label: themeDark ? "切换为浅色主题" : "切换为深色主题", keywords: "深色 浅色 主题 theme dark light", run: toggleTheme },
       { id: "action:english", group: "操作", label: showEnglish ? "隐藏英文原文（仅看中文）" : "显示英文原文（双语对照）", keywords: "translate bilingual", run: toggleTopEnglish },
@@ -1056,7 +1056,7 @@
       <button class:active={overviewLayout.mode === "ai"}
         aria-pressed={overviewLayout.mode === "ai"}
         onclick={() => setDisplayMode("ai")}>
-        <Sparkles size={14} /><span>AI 总结</span>
+        <Sparkles size={14} /><span>AI</span>
       </button>
     </nav>
     <div class="workspace-actions">

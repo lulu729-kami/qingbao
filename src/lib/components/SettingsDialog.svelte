@@ -357,7 +357,7 @@
           <div class="settings-pane">
             {#if activeTab === "ai"}
               <p class="pane-desc">
-                管理多个大模型供应商与常用模型列表，支持在「AI 总结」页一键切换，所有配置仅保存在本机。
+                管理多个大模型供应商与常用模型列表，支持在「AI」页一键切换，所有配置仅保存在本机。
               </p>
 
               <div class="settings-group">

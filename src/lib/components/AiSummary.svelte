@@ -1911,7 +1911,7 @@
 
 <svelte:window onclick={handleWindowClick} />
 
-<section class="ai-page" aria-label="AI 总结工作台">
+<section class="ai-page" aria-label="AI 工作台">
   <aside class="ai-sidebar" aria-label="对话预设">
     <button
       type="button"
@@ -1972,25 +1972,6 @@
           : "跨 Reddit / HN / GitHub / X 调研"}
       </span>
     </button>
-
-    <div class="preset-section-label">普通 RAG · 固定流程</div>
-    <div class="preset-list">
-      {#each CONVERSATION_PRESETS as preset (preset.id)}
-        <button
-          type="button"
-          class="preset-item"
-          class:active={!digestViewOpen && !last30daysViewOpen && activePresetId === preset.id}
-          disabled={streaming}
-          onclick={() => runPreset(preset)}
-        >
-          <div class="preset-item-head">
-            <preset.icon size={14} />
-            <strong>{preset.title}</strong>
-          </div>
-          <span>{preset.desc}</span>
-        </button>
-      {/each}
-    </div>
 
     {#if conversations.some((c) => c.messages.length > 0)}
       <div class="preset-section-label">历史会话（独立上下文）</div>
@@ -3164,47 +3145,6 @@
     font-size: 11px;
     font-weight: 600;
     color: var(--muted-foreground);
-  }
-  .preset-list {
-    display: grid;
-    gap: 6px;
-  }
-  .preset-item {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 10px 11px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    background: transparent;
-    text-align: left;
-    color: var(--foreground);
-    transition: background-color var(--motion-duration-fast) var(--motion-ease), border-color var(--motion-duration-fast) var(--motion-ease);
-  }
-  .preset-item:hover:not(:disabled) {
-    background: var(--accent);
-  }
-  .preset-item.active {
-    background: var(--hub-tint);
-    border-color: var(--border);
-    color: var(--hub-accent);
-  }
-  .preset-item-head {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12px;
-  }
-  .preset-item-head strong {
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .preset-item span {
-    font-size: 11px;
-    color: var(--muted-foreground);
-    padding-left: 21px;
   }
   .conv-list {
     display: grid;
