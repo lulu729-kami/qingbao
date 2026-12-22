@@ -4,7 +4,13 @@
  *   summary: string,
  *   source?: string,
  *   url?: string,
- *   tag?: string
+ *   tag?: string,
+ *   coverUrl?: string,
+ *   mediaUrl?: string,
+ *   bvid?: string,
+ *   videoUrl?: string,
+ *   consensusLabel?: string,
+ *   consensusCount?: number
  * }} BriefingItem
  *
  * @typedef {{
@@ -57,6 +63,12 @@ export function parseBriefingJson(rawText) {
                 source: String(it.source || "").trim(),
                 url: sanitizeHttpUrl(it.url),
                 tag: String(it.tag || "").trim(),
+                coverUrl: sanitizeHttpUrl(it.coverUrl),
+                mediaUrl: sanitizeHttpUrl(it.mediaUrl),
+                bvid: typeof it.bvid === "string" ? it.bvid.trim() : "",
+                videoUrl: sanitizeHttpUrl(it.videoUrl),
+                consensusLabel: typeof it.consensusLabel === "string" ? it.consensusLabel.trim() : "",
+                consensusCount: Number(it.consensusCount) || 0,
               })),
           }))
           .filter((sec) => sec.items.length > 0)
@@ -78,6 +90,66 @@ export function parseBriefingJson(rawText) {
   } catch {
     return null;
   }
+}
+
+/**
+ * 将解析后的简报条目与原始订阅文档关联，自动补全真实的封面图、视频链接、B站 BV 号及多源共振标记。
+ * @param {BriefingData} data
+ * @param {Array<Record<string, any>>} docs
+ * @returns {BriefingData}
+ */
+export function enrichBriefingWithMedia(data, docs) {
+  if (!data || !Array.isArray(data.sections) || !Array.isArray(docs) || docs.length === 0) {
+    return data;
+  }
+  const byUrl = new Map();
+  for (const d of docs) {
+    const u = sanitizeHttpUrl(d?.url);
+    if (u && !byUrl.has(u)) byUrl.set(u, d);
+  }
+  const extractBvid = (text) => {
+    const m = String(text || "").match(/BV[0-9A-Za-z]{10}/);
+    return m ? m[0] : "";
+  };
+  const findMatch = (item) => {
+    const itemUrl = sanitizeHttpUrl(item.url);
+    if (itemUrl && byUrl.has(itemUrl)) return byUrl.get(itemUrl);
+    const t = String(item.title || "").toLowerCase().replace(/\s+/g, "");
+    if (t.length >= 4) {
+      return docs.find((d) => {
+        const dt = String(d?.title || "").toLowerCase().replace(/\s+/g, "");
+        return dt && (dt.includes(t.slice(0, 12)) || t.includes(dt.slice(0, 12)));
+      }) || null;
+    }
+    return null;
+  };
+  return {
+    ...data,
+    sections: data.sections.map((sec) => ({
+      ...sec,
+      items: sec.items.map((item) => {
+        const matched = findMatch(item);
+        if (!matched) return item;
+        const coverUrl = sanitizeHttpUrl(item.coverUrl || matched.coverUrl);
+        const mediaUrl = sanitizeHttpUrl(item.mediaUrl || matched.mediaUrl);
+        const isVideoFile = /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl);
+        const videoUrl = sanitizeHttpUrl(item.videoUrl || (isVideoFile ? mediaUrl : ""));
+        const bvid = item.bvid || matched.bvid || extractBvid(matched.url) || extractBvid(matched.contentExcerpt || matched.summary);
+        const consensusLabel = item.consensusLabel || matched.consensusLabel || "";
+        const consensusCount = item.consensusCount || Number(matched.consensusCount) || 0;
+        return {
+          ...item,
+          url: item.url || sanitizeHttpUrl(matched.url),
+          coverUrl,
+          mediaUrl,
+          videoUrl,
+          bvid,
+          consensusLabel,
+          consensusCount,
+        };
+      }),
+    })),
+  };
 }
 
 /**
@@ -179,19 +251,32 @@ export function buildStandaloneBriefingHtml(data, meta = {}) {
                 ? `<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>`
                 : esc(item.title);
               const tagHtml = item.tag ? `<span class="tag">${esc(item.tag)}</span>` : "";
+              const consensusHtml =
+                item.consensusCount && item.consensusCount >= 2 && item.consensusLabel
+                  ? `<span class="tag">${esc(item.consensusLabel)}</span>`
+                  : "";
+              const mediaHtml = item.videoUrl
+                ? `<div class="row-media"><video controls preload="metadata"${item.coverUrl ? ` poster="${esc(item.coverUrl)}"` : ""} src="${esc(item.videoUrl)}" style="width:100%;max-height:280px;border-radius:8px;background:#000"></video></div>`
+                : item.coverUrl
+                  ? `<div class="row-media"><img src="${esc(item.coverUrl)}" alt="" loading="lazy" style="width:100%;max-height:260px;object-fit:cover;border-radius:8px;display:block" /></div>`
+                  : "";
+              const bvidHtml = item.bvid
+                ? `<a class="ext" href="https://www.bilibili.com/video/${esc(item.bvid)}" target="_blank" rel="noopener noreferrer">▶ B站视频 (${esc(item.bvid)})</a>`
+                : "";
               const srcHtml = item.source ? `<span class="source">${esc(item.source)}</span>` : "";
               const metaHtml =
-                item.source || item.url
-                  ? `<div class="row-meta">${srcHtml}${item.url ? `<a class="ext" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">原文 ↗</a>` : ""}</div>`
+                item.source || item.url || bvidHtml
+                  ? `<div class="row-meta">${srcHtml}${bvidHtml}${item.url ? `<a class="ext" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">原文 ↗</a>` : ""}</div>`
                   : "";
               return `<article class="row">
                 <span class="idx">${String(idx + 1).padStart(2, "0")}</span>
                 <div class="row-body">
                   <div class="row-head">
                     <h3>${titleHtml}</h3>
-                    ${tagHtml}
+                    ${consensusHtml}${tagHtml}
                   </div>
                   ${item.summary ? `<p class="row-summary">${esc(item.summary)}</p>` : ""}
+                  ${mediaHtml}
                   ${metaHtml}
                 </div>
               </article>`;

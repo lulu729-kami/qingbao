@@ -49,6 +49,7 @@
   import { getActiveAiConfig, getActiveProvider, loadAiStore } from "../ai-config.js";
   import {
     buildStandaloneBriefingHtml,
+    enrichBriefingWithMedia,
     getBriefingStats,
     parseBriefingJson,
   } from "../briefing.js";
@@ -552,10 +553,14 @@
         }
       });
 
-      const parsed = parseBriefingJson(rawContent);
-      if (!parsed) {
+      const rawParsed = parseBriefingJson(rawContent);
+      if (!rawParsed) {
         throw new Error("模型返回内容未能解析为简报结构");
       }
+      const parsed = enrichBriefingWithMedia(
+        rawParsed,
+        selectedDocs.map((s) => s.doc),
+      );
 
       const now = Date.now();
       const report = {
@@ -2207,12 +2212,54 @@
                                 >{item.title}</button>
                               {/if}
                             </h4>
+                            {#if item.consensusCount && item.consensusCount >= 2 && item.consensusLabel}
+                              <span class="briefing-consensus">{item.consensusLabel}</span>
+                            {/if}
                             {#if item.tag}
                               <span class="briefing-tag">{item.tag}</span>
                             {/if}
                           </div>
                           {#if item.summary}
                             <p class="briefing-row-summary">{item.summary}</p>
+                          {/if}
+                          {#if item.videoUrl}
+                            <div class="briefing-media">
+                              <video
+                                controls
+                                preload="metadata"
+                                poster={item.coverUrl || undefined}
+                                src={item.videoUrl}
+                              ></video>
+                            </div>
+                          {:else if item.coverUrl}
+                            <div class="briefing-media">
+                              <button
+                                type="button"
+                                class="briefing-media-btn"
+                                onclick={() =>
+                                  item.bvid && desktop
+                                    ? command("open_bilibili_player", { bvid: item.bvid, title: item.title }).catch(() => openExternalUrl(`https://www.bilibili.com/video/${item.bvid}`))
+                                    : openBriefingArticle(item)}
+                              >
+                                <img src={item.coverUrl} alt="" loading="lazy" />
+                                {#if item.bvid}
+                                  <span class="briefing-play-badge">▶ B站视频</span>
+                                {/if}
+                              </button>
+                            </div>
+                          {:else if item.bvid}
+                            <div class="briefing-media">
+                              <button
+                                type="button"
+                                class="briefing-bvid-btn"
+                                onclick={() =>
+                                  desktop
+                                    ? command("open_bilibili_player", { bvid: item.bvid, title: item.title }).catch(() => openExternalUrl(`https://www.bilibili.com/video/${item.bvid}`))
+                                    : openExternalUrl(`https://www.bilibili.com/video/${item.bvid}`)}
+                              >
+                                <span>▶ 播放 B站视频（{item.bvid}）</span>
+                              </button>
+                            </div>
                           {/if}
                           {#if item.source || item.url}
                             <div class="briefing-row-meta">
@@ -4313,6 +4360,73 @@
     font-size: 13.5px;
     line-height: 1.65;
     color: var(--prose);
+  }
+  .briefing-consensus {
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(69, 185, 137, 0.16);
+    color: var(--translation-color, #45b989);
+    border: 1px solid rgba(69, 185, 137, 0.35);
+    font-weight: 500;
+  }
+  .briefing-media {
+    margin: 6px 0 4px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #0d0d0d;
+    max-width: 560px;
+  }
+  .briefing-media video {
+    display: block;
+    width: 100%;
+    max-height: 280px;
+    background: #000;
+  }
+  .briefing-media-btn {
+    position: relative;
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+  }
+  .briefing-media-btn img {
+    display: block;
+    width: 100%;
+    max-height: 260px;
+    object-fit: cover;
+  }
+  .briefing-play-badge {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.78);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .briefing-bvid-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 10px 14px;
+    border: none;
+    background: rgba(251, 114, 153, 0.12);
+    color: #fb7299;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+  }
+  .briefing-bvid-btn:hover {
+    background: rgba(251, 114, 153, 0.2);
   }
   .briefing-row-meta {
     display: flex;
