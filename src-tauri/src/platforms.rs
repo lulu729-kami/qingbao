@@ -599,7 +599,7 @@ async fn fetch_hn_via_playwright(page_url: &str) -> Result<Vec<FeedEntry>, Strin
     Ok(entries)
 }
 
-fn parse_hn_html(html: &str) -> Result<Vec<FeedEntry>, String> {
+pub(crate) fn parse_hn_html(html: &str) -> Result<Vec<FeedEntry>, String> {
     let document = Html::parse_document(html);
     let row_sel = Selector::parse("tr.athing").map_err(|e| format!("HN 选择器错误: {e}"))?;
     let title_sel = Selector::parse(".titleline > a").map_err(|e| format!("HN 选择器错误: {e}"))?;
@@ -754,6 +754,7 @@ pub struct TrendingRepoMetric {
     pub forks: Option<u64>,
     pub stars_added: Option<u64>,
     pub stars_added_label: Option<String>,
+    pub description: String,
 }
 
 fn trending_cache() -> &'static Mutex<HashMap<String, (Instant, Vec<TrendingRepoMetric>)>> {
@@ -794,6 +795,7 @@ pub async fn fetch_github_trending_metrics(since: &str) -> Result<Vec<TrendingRe
     let star_sel = Selector::parse("a[href$='/stargazers']").unwrap();
     let fork_sel = Selector::parse("a[href$='/forks']").unwrap();
     let added_sel = Selector::parse("span.float-sm-right").unwrap();
+    let description_sel = Selector::parse("p").unwrap();
 
     let mut items = Vec::new();
     for (idx, row) in doc.select(&row_sel).enumerate() {
@@ -834,8 +836,12 @@ pub async fn fetch_github_trending_metrics(since: &str) -> Result<Vec<TrendingRe
             .map(|el| el.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|s| !s.is_empty());
         let stars_added = added_raw.as_deref().and_then(parse_grouped_u64);
+        let description = row.select(&description_sel).next()
+            .map(|el| el.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
         items.push(TrendingRepoMetric {
             repo,
+            description,
             rank: idx + 1,
             language,
             language_color,

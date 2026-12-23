@@ -10,7 +10,7 @@
  * }} OverviewCardConfig
  * @typedef {{
  *   version: 1,
- *   mode: "overview" | "sidebar" | "ai",
+ *   mode: "overview" | "sidebar" | "ai" | "automation",
  *   initialized: boolean,
  *   cards: OverviewCardConfig[]
  * }} OverviewLayout
@@ -87,7 +87,14 @@ function normalizeLayout(value) {
   }
   return {
     version: 1,
-    mode: value.mode === "sidebar" ? "sidebar" : value.mode === "ai" ? "ai" : "overview",
+    mode:
+      value.mode === "sidebar"
+        ? "sidebar"
+        : value.mode === "ai"
+          ? "ai"
+          : value.mode === "automation"
+            ? "automation"
+            : "overview",
     initialized: value.initialized === true,
     cards,
   };

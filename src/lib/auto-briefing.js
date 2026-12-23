@@ -1,5 +1,7 @@
 const STORAGE_KEY = "mudu-auto-briefing-v1";
 const MAX_REPORTS = 15;
+const DEFAULT_INTERVAL_MINUTES = 360;
+const INTERVAL_DEFAULT_VER = 2;
 
 export const BRIEFING_INTERVALS = [
   { minutes: 30, label: "每 30 分钟" },
@@ -26,6 +28,7 @@ export const BRIEFING_INTERVALS = [
  * @typedef {{
  *   enabled: boolean,
  *   intervalMinutes: number,
+ *   intervalDefaultVer?: number,
  *   folder: string,
  *   lastRunAt: number,
  *   lastError: string,
@@ -37,7 +40,8 @@ export const BRIEFING_INTERVALS = [
 export function loadAutoBriefingState() {
   const fallback = {
     enabled: true,
-    intervalMinutes: 60,
+    intervalMinutes: DEFAULT_INTERVAL_MINUTES,
+    intervalDefaultVer: INTERVAL_DEFAULT_VER,
     folder: "",
     lastRunAt: 0,
     lastError: "",
@@ -49,9 +53,18 @@ export function loadAutoBriefingState() {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return fallback;
+    const savedVer = Number(parsed.intervalDefaultVer) || 1;
+    const rawInterval = Number(parsed.intervalMinutes);
+    const intervalMinutes =
+      rawInterval > 0
+        ? savedVer < INTERVAL_DEFAULT_VER && rawInterval === 60
+          ? DEFAULT_INTERVAL_MINUTES
+          : rawInterval
+        : DEFAULT_INTERVAL_MINUTES;
     return {
       enabled: parsed.enabled !== false,
-      intervalMinutes: Number(parsed.intervalMinutes) > 0 ? Number(parsed.intervalMinutes) : 60,
+      intervalMinutes,
+      intervalDefaultVer: INTERVAL_DEFAULT_VER,
       folder: typeof parsed.folder === "string" ? parsed.folder : "",
       lastRunAt: Number(parsed.lastRunAt) || 0,
       lastError: typeof parsed.lastError === "string" ? parsed.lastError : "",

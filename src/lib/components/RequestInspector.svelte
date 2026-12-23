@@ -8,7 +8,7 @@
     error: "失败",
   };
 
-  let { requests = [], title = "AI 订阅总结", onclose } = $props();
+  let { requests = [], rightInset = 0, title = "AI 订阅总结", onclose } = $props();
 
   let selectedId = $state(/** @type {string | null} */ (null));
   let tab = $state("body");
@@ -17,6 +17,15 @@
   let pos = $state({
     x: typeof window !== "undefined" ? Math.max(12, window.innerWidth - 650) : 240,
     y: 72,
+  });
+
+  $effect(() => {
+    if (typeof window === "undefined") return;
+    const panelWidth = Math.min(620, Math.max(360, window.innerWidth - rightInset - 24));
+    const maxLeft = Math.max(12, window.innerWidth - rightInset - panelWidth - 12);
+    if (rightInset > 0 && pos.x > maxLeft) {
+      pos = { ...pos, x: maxLeft };
+    }
   });
 
   /** @type {{ x: number, y: number, left: number, top: number } | null} */

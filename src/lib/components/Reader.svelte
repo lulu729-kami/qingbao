@@ -616,6 +616,10 @@
 <style>
   :global(.reader) {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
   }
   .toolbar {
     display: flex;
@@ -624,10 +628,24 @@
     flex-shrink: 0;
   }
   .toolbar.is-embed {
-    height: 32px;
+    width: 100%;
+    height: 40px;
     padding: 0 10px;
-    justify-content: flex-end;
+    justify-content: space-between;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+  }
+  .toolbar.is-embed .ghost-actions {
+    padding: 0;
+    border: none;
+    border-radius: 0;
     background: transparent;
+    box-shadow: none;
+  }
+  .toolbar.is-embed .ghost-actions:hover,
+  .toolbar.is-embed .ghost-actions:focus-within {
+    background: transparent;
+    box-shadow: none;
   }
   .toolbar.is-floating {
     position: absolute;

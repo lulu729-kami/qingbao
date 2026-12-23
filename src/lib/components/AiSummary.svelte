@@ -1,5 +1,6 @@
 <script>
-  import { onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import {
     Activity,
     ArrowUp,
@@ -21,12 +22,14 @@
     LoaderCircle,
     MessageSquarePlus,
     Newspaper,
+    Pencil,
     RefreshCw,
     Sparkles,
     Square,
     Star,
     Trash2,
     Wrench,
+    X,
     Zap,
   } from "lucide-svelte";
   import BilingualTitle from "./BilingualTitle.svelte";
@@ -58,6 +61,17 @@
     loadAutoBriefingState,
     saveAutoBriefingState,
   } from "../auto-briefing.js";
+  import {
+    DAILY_BRIEFING_KEY,
+    DAILY_SOURCES,
+    briefingSlots,
+    dailyBriefingMessages,
+    dailySlotToRun,
+    finishDailyBriefing,
+    formatBeijingTime,
+    loadDailyBriefing,
+    selectDailyCandidates,
+  } from "../daily-briefing.js";
   import { renderMarkdown } from "../markdown.js";
   import RequestInspector from "./RequestInspector.svelte";
   import Reader from "./Reader.svelte";
@@ -156,9 +170,80 @@
     };
   }
 
-  const initialConv = createConversation("新对话");
-  let conversations = $state(/** @type {Conversation[]} */ ([initialConv]));
-  let activeConvId = $state(initialConv.id);
+  const CONVS_STORAGE_KEY = "mudu-ai-conversations-v1";
+
+  function sanitizeConversationsForSave(list) {
+    return list.slice(0, 50).map((c) => ({
+      id: c.id,
+      title: c.title || "新对话",
+      createdAt: c.createdAt || Date.now(),
+      ragContextText: typeof c.ragContextText === "string" ? c.ragContextText.slice(0, 24000) : "",
+      requests: [],
+      messages: (Array.isArray(c.messages) ? c.messages : []).map((m) => ({
+        ...m,
+        toolSteps: Array.isArray(m.toolSteps)
+          ? m.toolSteps.map((s) => ({
+              ...s,
+              status: s.status === "running" ? "done" : s.status,
+              result: typeof s.result === "string" && s.result.length > 6000 ? s.result.slice(0, 6000) : s.result,
+            }))
+          : undefined,
+      })),
+    }));
+  }
+
+  function loadSavedConversations() {
+    try {
+      if (typeof localStorage === "undefined") return null;
+      const raw = localStorage.getItem(CONVS_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.conversations) && parsed.conversations.length > 0) {
+        return {
+          conversations: parsed.conversations.map((c) => ({
+            ...createConversation(c.title || "新对话"),
+            ...c,
+            requests: [],
+            messages: Array.isArray(c.messages) ? c.messages : [],
+          })),
+          activeConvId: typeof parsed.activeConvId === "string" ? parsed.activeConvId : parsed.conversations[0].id,
+        };
+      }
+    } catch {}
+    return null;
+  }
+
+  const savedConvs = loadSavedConversations();
+  const initialConv = savedConvs?.conversations[0] ?? createConversation("新对话");
+  let conversations = $state(
+    /** @type {Conversation[]} */ (savedConvs?.conversations ?? [initialConv]),
+  );
+  let activeConvId = $state(savedConvs?.activeConvId || initialConv.id);
+  let convsHydrated = $state(Boolean(savedConvs));
+  let convSaveTimer = null;
+
+  $effect(() => {
+    const snapshot = {
+      conversations: sanitizeConversationsForSave(conversations),
+      activeConvId,
+      savedAt: Date.now(),
+    };
+    const serialized = JSON.stringify(snapshot);
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(CONVS_STORAGE_KEY, serialized);
+      }
+    } catch {}
+    if (desktop && convsHydrated) {
+      if (convSaveTimer) clearTimeout(convSaveTimer);
+      convSaveTimer = setTimeout(() => {
+        command("set_app_setting", {
+          key: CONVS_STORAGE_KEY,
+          value: serialized,
+        }).catch(() => {});
+      }, 400);
+    }
+  });
 
   let activeConv = $derived(
     conversations.find((c) => c.id === activeConvId) ?? conversations[0],
@@ -171,7 +256,8 @@
   }
   let inspectorOpen = $state(false);
   let promptInput = $state("");
-  let streaming = $state(false);
+  let activeRuns = $state(/** @type {Record<string, { runId: number, abort: AbortController }>} */ ({}));
+  let streaming = $derived(Boolean(activeRuns[activeConvId]));
   let reasoningEffort = $state("default");
   let tokensPerSecond = $state(/** @type {number | null} */ (null));
   let openMenu = $state(/** @type {"model" | "reasoning" | "context" | "speed" | null} */ (null));
@@ -433,6 +519,12 @@
 
   const initialDigestState = loadAutoBriefingState();
   let digestState = $state(initialDigestState);
+  let dailyState = $state(loadDailyBriefing(null));
+  let dailyReady = $state(false);
+  let digestClock = $state(Date.now());
+  let dailyWrites = Promise.resolve();
+  let useDailyBriefing = $derived(desktop && dailyState.selected);
+  let scheduleEnabled = $derived(useDailyBriefing ? dailyState.enabled : digestState.enabled);
   let digestViewOpen = $state(false);
   let last30daysViewOpen = $state(false);
   let l30dTopic = $state("");
@@ -447,15 +539,18 @@
   let digestRawView = $state(false);
   let activeSectionIndex = $state(0);
 
+
   $effect(() => {
     saveAutoBriefingState(digestState);
   });
 
-  let activeFolderReports = $derived(digestState.reports);
+  let activeFolderReports = $derived(useDailyBriefing ? dailyState.reports : digestState.reports);
 
   let currentReport = $derived(
     activeFolderReports.find((r) => r.id === selectedReportId) ?? activeFolderReports[0] ?? null,
   );
+
+
 
   let digestSections = $derived(currentReport?.briefing?.sections ?? []);
   let activeDigestSection = $derived(
@@ -601,7 +696,125 @@
     }
   }
 
+  function saveDailyBriefing(next) {
+    dailyState = next;
+    const value = JSON.stringify(next);
+    dailyWrites = dailyWrites.catch(() => {}).then(() =>
+      command("set_app_setting", { key: DAILY_BRIEFING_KEY, value }),
+    );
+    return dailyWrites;
+  }
+
+  function updateDailyPreferences(patch) {
+    saveDailyBriefing({ ...dailyState, ...patch }).catch((err) => {
+      onnotify?.(`简报设置保存失败：${errorMessage(err)}`);
+    });
+  }
+
+  function dailyModelReady() {
+    if (!config.baseUrl?.trim() || !config.model?.trim()) return false;
+    if (config.apiKey?.trim()) return true;
+    try {
+      return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(config.baseUrl).hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  async function generateDailyBriefing(trigger = "manual", slot = 0) {
+    if (!dailyReady || digestRunning) return;
+    if (!dailyModelReady()) {
+      if (trigger === "manual") {
+        onnotify?.("请先配置可用的 AI 模型");
+        onopenconfig?.();
+      }
+      return;
+    }
+
+    digestRunning = true;
+    digestProgressChars = 0;
+    const modelConfig = { ...config };
+    const now = Date.now();
+    try {
+      if (slot) {
+        await saveDailyBriefing({
+          ...dailyState,
+          attemptSlot: slot,
+          attempts: (dailyState.attemptSlot === slot ? dailyState.attempts : 0) + 1,
+          lastAttemptAt: now,
+        });
+      }
+      const sources = await command("fetch_briefing_sources");
+      const warnings = sources.filter((s) => s.error).map((s) => `${DAILY_SOURCES[s.id]}：${s.error}`);
+      if (sources.every((s) => s.error && s.entries.length === 0)) {
+        throw new Error(warnings.join(" · "));
+      }
+      const candidates = selectDailyCandidates(sources, dailyState.seen, now);
+      let raw = "";
+      let result = null;
+      if (candidates.length > 0) {
+        let streamError = "";
+        await streamAiChat(modelConfig, dailyBriefingMessages(candidates), (event) => {
+          if (event?.type === "error") streamError = event.message || "模型回复中断";
+          if (event?.type === "delta") {
+            raw += event.text;
+            digestProgressChars = raw.length;
+          }
+        });
+        if (streamError) throw new Error(streamError);
+        result = finishDailyBriefing(raw, candidates, now, warnings);
+      }
+      const published = Boolean(result?.publishedKeys.length);
+      const status = [
+        published ? "已生成中文简报" : "本轮没有值得收录的新内容",
+        ...warnings,
+      ].join(" · ");
+      const next = {
+        ...dailyState,
+        lastSlot: Math.max(dailyState.lastSlot, slot),
+        lastCheckedAt: now,
+        status,
+      };
+      let reportId = "";
+      if (published && result) {
+        reportId = `four-source-${now}`;
+        next.seen = [...new Set([...result.publishedKeys, ...next.seen])].slice(0, 1200);
+        next.reports = [{
+          id: reportId,
+          createdAt: now,
+          folder: "",
+          folderLabel: "早晚简报",
+          model: modelConfig.model,
+          matchedCount: candidates.length,
+          rawContent: raw,
+          briefing: result.briefing,
+          trigger,
+        }, ...next.reports].slice(0, 15);
+      }
+      await saveDailyBriefing(next);
+      if (reportId && useDailyBriefing) {
+        selectedReportId = reportId;
+        activeSectionIndex = 0;
+        digestRawView = false;
+      }
+      if (published || trigger === "manual") onnotify?.(published ? "已生成最新中文简报" : status);
+    } catch (err) {
+      const status = `早晚简报失败：${errorMessage(err)}`;
+      await saveDailyBriefing({ ...dailyState, status, lastCheckedAt: now }).catch(() => {});
+      if (trigger === "manual") onnotify?.(status);
+    } finally {
+      digestRunning = false;
+    }
+  }
+
   function deleteDigestReport(id) {
+    if (useDailyBriefing) {
+      const reports = dailyState.reports.filter((r) => r.id !== id);
+      updateDailyPreferences({ reports });
+      if (selectedReportId === id) selectedReportId = reports[0]?.id || "";
+      activeSectionIndex = 0;
+      return;
+    }
     const remaining = digestState.reports.filter((r) => r.id !== id);
     digestState = { ...digestState, reports: remaining };
     if (selectedReportId === id) {
@@ -636,10 +849,91 @@
 
   onMount(() => {
     refreshRagStatus(false);
+    if (desktop) {
+      command("get_app_settings")
+        .then((kv) => {
+          dailyState = loadDailyBriefing(kv?.[DAILY_BRIEFING_KEY]);
+          dailyReady = true;
+          const raw = kv?.[CONVS_STORAGE_KEY];
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.conversations) && parsed.conversations.length > 0) {
+            const hasLocalMsgs = conversations.some((c) => c.messages.length > 0);
+            const hasDbMsgs = parsed.conversations.some((c) => Array.isArray(c.messages) && c.messages.length > 0);
+            if (!hasLocalMsgs && hasDbMsgs) {
+              conversations = parsed.conversations.map((c) => ({
+                ...createConversation(c.title || "新对话"),
+                ...c,
+                requests: [],
+                messages: Array.isArray(c.messages) ? c.messages : [],
+              }));
+              activeConvId = parsed.activeConvId || conversations[0].id;
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          convsHydrated = true;
+        });
+    } else {
+      convsHydrated = true;
+    }
+    let unlistenDom = null;
+    if (desktop) {
+      listen("ai-dom-activity", (ev) => {
+        const p = /** @type {any} */ (ev?.payload || {});
+        const phase = String(p.phase || "");
+        if (phase === "frame") {
+          return;
+        }
+        const url = String(p.url || "");
+        const title = String(p.title || "");
+        const detail = String(p.detail || "");
+        browserLiveState = {
+          phase,
+          url: url || browserLiveState.url,
+          title: title || browserLiveState.title,
+          detail,
+          active: phase === "navigating" || phase === "extracting" || phase === "interacting",
+        };
+        if (url && (phase === "navigating" || phase === "done")) {
+          browserPreviewUrl = url;
+        }
+        if (title) {
+          browserPreviewTitle = title;
+        }
+        if (phase === "navigating" || phase === "interacting") {
+          if (!browserPreviewOpen) {
+            browserPreviewOpen = true;
+            setTimeout(() => {
+              if (browserPreviewOpen && !inspectorOpen && active) syncBrowserPreviewRect(null);
+            }, 180);
+          } else if (!inspectorOpen && active) {
+            requestAnimationFrame(() => syncBrowserPreviewRect(null));
+          }
+        } else if ((phase === "extracting" || phase === "done") && browserPreviewOpen && !inspectorOpen && active) {
+          requestAnimationFrame(() => syncBrowserPreviewRect(null));
+        }
+      }).then((fn) => {
+        unlistenDom = fn;
+      }).catch(() => {});
+    }
+    const onResize = () => {
+      if (browserPreviewOpen) syncBrowserPreviewRect();
+    };
+    window.addEventListener("resize", onResize);
     const checkDue = () => {
-      if (!digestState.enabled || digestRunning) return;
+      digestClock = Date.now();
+      if (digestRunning) return;
+      if (useDailyBriefing) {
+        if (!dailyReady || !dailyState.enabled || !dailyModelReady()) return;
+        const slot = dailySlotToRun(dailyState, digestClock);
+        if (slot) void generateDailyBriefing("auto", slot);
+        return;
+      }
+      if (!digestState.enabled) return;
       if (!config.baseUrl?.trim() || !config.model?.trim()) return;
-      const intervalMs = Math.max(5, Number(digestState.intervalMinutes) || 60) * 60 * 1000;
+      const intervalMs = Math.max(5, Number(digestState.intervalMinutes) || 360) * 60 * 1000;
       const due = !digestState.lastRunAt || Date.now() - digestState.lastRunAt >= intervalMs;
       if (due) {
         generateDigestReport("auto");
@@ -650,7 +944,22 @@
     return () => {
       clearTimeout(initialTimer);
       clearInterval(intervalTimer);
+      window.removeEventListener("resize", onResize);
+      if (typeof unlistenDom === "function") unlistenDom();
     };
+  });
+
+  onDestroy(() => {
+    if (desktop && browserPreviewOpen) {
+      command("set_ai_dom_worker_preview", {
+        visible: false,
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 120,
+        url: null,
+      }).catch(() => {});
+    }
   });
 
   function buildPresetRagSystemPrompt(selectedDocs, totalMatched, preset) {
@@ -748,8 +1057,9 @@
     proxiedConv.messages = [userMsg, assistantMsg];
     const assistantIndex = 1;
     const runId = ++activeRunId;
-    activeAbort = new AbortController();
-    streaming = true;
+    const presetAbort = new AbortController();
+    activeRuns = { ...activeRuns, [convId]: { runId, abort: presetAbort } };
+    const isRunActive = () => activeRuns[convId]?.runId === runId;
     autoFollow = true;
     const streamStarted = performance.now();
     let generatedChars = 0;
@@ -757,7 +1067,7 @@
 
     try {
       const { docs, hybridHitCount } = await retrieveForChatPreset(preset);
-      if (runId !== activeRunId) return;
+      if (!isRunActive()) return;
 
       const selectedDocs = packDocsForBriefing(docs);
       const contextText =
@@ -849,10 +1159,10 @@
           }
         },
         undefined,
-        activeAbort.signal,
+        presetAbort.signal,
       );
 
-      if (runId !== activeRunId) return;
+      if (!isRunActive()) return;
       const live = getConv(convId);
       const current = live?.messages[assistantIndex];
       const elapsedMs = Math.round(performance.now() - streamStarted);
@@ -871,7 +1181,7 @@
         };
       }
     } catch (err) {
-      if (runId !== activeRunId) return;
+      if (!isRunActive()) return;
       const msg = errorMessage(err);
       const live = getConv(convId);
       const current = live?.messages[assistantIndex];
@@ -889,10 +1199,10 @@
         lastReq.error = msg;
       }
     } finally {
-      if (runId === activeRunId) {
-        streaming = false;
-        activeAbort = null;
-        scrollToBottom();
+      if (isRunActive()) {
+        const { [convId]: _removed, ...rest } = activeRuns;
+        activeRuns = rest;
+        if (activeConvId === convId) scrollToBottom();
       }
     }
   }
@@ -949,19 +1259,20 @@
   void presets_unused;
 
   let activeRunId = 0;
-  let activeAbort = /** @type {AbortController | null} */ (null);
 
-  function stopGeneration() {
-    if (!streaming) return;
-    activeRunId += 1;
-    activeAbort?.abort();
-    activeAbort = null;
-    streaming = false;
-    const lastMsg = messages[messages.length - 1];
+  function stopGeneration(targetConvId = activeConvId) {
+    const run = activeRuns[targetConvId];
+    if (!run) return;
+    run.abort.abort();
+    const { [targetConvId]: _removed, ...rest } = activeRuns;
+    activeRuns = rest;
+    const conv = getConv(targetConvId);
+    if (!conv) return;
+    const lastMsg = conv.messages[conv.messages.length - 1];
     if (lastMsg && lastMsg.role === "assistant" && !lastMsg.content.trim()) {
       lastMsg.content = "（已停止生成）";
     }
-    const lastReq = requests[requests.length - 1];
+    const lastReq = conv.requests[conv.requests.length - 1];
     if (lastReq && lastReq.status === "streaming") {
       lastReq.status = "error";
       lastReq.error = "已手动停止";
@@ -1056,26 +1367,17 @@
       function: {
         name: "browse_webpage",
         description:
-          "使用内置无头浏览器（与侧边栏 LINUX DO 等页面共享同一登录状态和 Cookie）打开并抓取指定网页的真实渲染 DOM 内容与主要链接。适用于用户要求抓取、查看实时网页（如 https://linux.do/）或帖子详情的场景。",
+          "使用 Playwright + Browser-Use 真实 Chromium 浏览器打开指定网页，自动为所有可点击/输入元素标注编号（Set-of-Marks），返回清洗后的文本、链接、带编号的可交互元素列表 `elements`（后续可直接用 `dom_interact` 传入 `elementId` 精准点击或输入），并在右侧侧边栏实时同步网页画面。",
         parameters: {
           type: "object",
           properties: {
             url: {
               type: "string",
-              description: "要打开并抓取的完整 http/https 网址，例如 https://linux.do/ 。",
-            },
-            selector: {
-              type: "string",
-              description: "可选，CSS 选择器，仅提取匹配元素的文本与链接（如 '.topic-list-item' 或 'article'）。",
+              description: "要打开并抓取的完整 http/https 网址，例如 https://huggingface.co/papers 。",
             },
             waitMs: {
               type: "integer",
-              description: "可选，页面加载完成后的额外等待毫秒数（默认 1200，用于等待动态脚本渲染）。",
-            },
-            extractMode: {
-              type: "string",
-              enum: ["readable", "html"],
-              description: "可选，提取模式：readable（默认，清洗后的可读文本+链接）或 html（HTML 片段）。",
+              description: "可选，页面加载完成后的额外等待毫秒数（默认 800）。",
             },
           },
           required: ["url"],
@@ -1087,30 +1389,43 @@
       function: {
         name: "dom_interact",
         description:
-          "在当前已通过 browse_webpage 打开的网页上执行 DOM 交互操作（点击、填写输入框、滚动或按选择器重新提取），并自动返回操作后的最新页面内容与链接。",
+          "在当前 Playwright 浏览器页面上执行 Browser-Use 交互操作。强烈建议优先传入上一步返回的 `elements[].id` 作为 `elementId` 进行精准点击或输入。",
         parameters: {
           type: "object",
           properties: {
             action: {
               type: "string",
-              enum: ["click", "fill", "scroll", "query"],
-              description: "操作类型：click（点击元素）、fill（向输入框填入内容）、scroll（滚动页面）、query（仅重新查询提取）。",
+              enum: ["click", "fill", "press", "scroll", "back", "reload", "snapshot"],
+              description: "操作类型：click（点击）、fill（输入文本）、press（按键）、scroll（滚动）、back（返回）、reload（刷新）、snapshot（重新读取当前页）。",
+            },
+            elementId: {
+              type: "integer",
+              description: "优先使用：来自上一步 `elements[].id` 的绿色编号（例如点击 Monthly 按钮直接传对应的数字 ID）。",
             },
             selector: {
               type: "string",
-              description: "click 或 fill 时必填的 CSS 选择器。",
+              description: "备用：CSS 选择器（仅在未找到 elementId 时使用）。",
             },
             value: {
               type: "string",
-              description: "fill 时填入的文本，或 scroll 时的纵向滚动像素数（留空则滚到底部）。",
+              description: "fill 时要输入的文本。",
             },
-            extractSelector: {
+            submit: {
+              type: "boolean",
+              description: "可选，fill 后是否自动按 Enter 提交。",
+            },
+            key: {
               type: "string",
-              description: "可选，操作完成后只提取该 CSS 选择器匹配的区域。",
+              description: "press 时要按下的键名（如 Enter、Escape、ArrowDown）。",
+            },
+            direction: {
+              type: "string",
+              enum: ["down", "up", "top", "bottom"],
+              description: "scroll 方向（默认 down）。",
             },
             waitMs: {
               type: "integer",
-              description: "可选，操作完成后的等待毫秒数，默认 800。",
+              description: "可选，操作完成后的等待毫秒数（默认 800）。",
             },
           },
           required: ["action"],
@@ -1152,12 +1467,48 @@
   function buildSystemContext(ragContextText = "") {
     const customPrompt = (config.systemPrompt || "").trim();
     const basePrompt =
-      "你是“暮读”内置的 AI 阅读助手。用户的订阅文章保存在本地数据库中，并已接入本地 BGE-small-zh-v1.5 向量 + FTS5 BM25 + RRF 混合检索引擎（带时效加权与实体命中重排）。当用户按主题/语义提问时，请优先调用 search_articles（可传入 altQueries 补充英文或同义词以提升跨语言召回）；当用户明确要求全网调研或了解最近 30 天社区评价、且本地订阅未覆盖时，可调用 research_last30days 进行跨平台深挖；当用户询问特定订阅源最新列表时，可先调用 list_subscriptions 再调用 list_recent_articles；当用户要求抓取实时网页时，调用 browse_webpage 并在需要时配合 dom_interact。总结多篇文章时，请采用紧凑的早报体排版：先写「## 概览」，再按主题分「## 板块」，每条用「1. **主语+核心动作**」加粗短标题配 1~2 句客观事实，避免多余废话和表情符号。";
+      "你是“暮读”内置的 AI 阅读助手。用户的订阅文章保存在本地数据库中，并已接入本地 BGE-small-zh-v1.5 向量 + FTS5 BM25 + RRF 混合检索引擎（带时效加权与实体命中重排）。当用户给出具体网址或要求查看/调研某个网站时，必须先调用 browse_webpage 真实打开该网页读取内容（需要翻页、点击、输入或展开时配合 dom_interact），并在回答前简要告知正在查看哪一页；当用户按主题/语义提问时，请优先调用 search_articles（可传入 altQueries 补充英文或同义词以提升跨语言召回）；当用户明确要求全网调研或了解最近 30 天社区评价、且本地订阅未覆盖时，可调用 research_last30days 进行跨平台深挖；当用户询问特定订阅源最新列表时，可先调用 list_subscriptions 再调用 list_recent_articles。总结多篇文章时，请采用紧凑的早报体排版：先写「## 概览」，再按主题分「## 板块」，每条用「1. **主语+核心动作**」加粗短标题配 1~2 句客观事实，避免多余废话和表情符号。";
     let full = customPrompt ? `${basePrompt}\n\n${customPrompt}` : basePrompt;
     if (ragContextText && ragContextText.trim()) {
       full += `\n\n以下是本轮对话已检索到的本地参考文章上下文（回答追问时请优先基于这些材料，并继续使用 [编号] 标注行内引用；若用户询问超出当前材料范围的新主题，再调用 search_articles 工具）：\n\n${ragContextText}`;
     }
     return full;
+  }
+
+  /** @type {Map<number, string>} */
+  const lastBrowserElementLabels = new Map();
+
+  function compactDomResultForLlm(res) {
+    if (!res || typeof res !== "object") return res;
+    const { previewImage: _p, ...rest } = res;
+    const rawElements = Array.isArray(rest.elements) ? rest.elements : [];
+    if (rawElements.length > 0) {
+      lastBrowserElementLabels.clear();
+      rest.elements = rawElements.map((el) => {
+        const id = Number(el?.id);
+        const text = String(el?.text || "").trim();
+        if (Number.isFinite(id) && text) lastBrowserElementLabels.set(id, text.slice(0, 28));
+        const item = { id, tag: el?.tag || "", text };
+        if (el?.href) item.href = el.href;
+        return item;
+      });
+    }
+    if (typeof rest.text === "string" && rawElements.length > 0 && rest.text.length > 6500) {
+      rest.text = `${rest.text.slice(0, 6500)}\n…（正文已精简，可滚动或点击具体链接继续查看）`;
+    }
+    return rest;
+  }
+
+  function formatBrowserActionLabel(actionInfo, fallbackAction = "", selector = "") {
+    const raw = String(actionInfo || "").trim();
+    const idMatch = raw.match(/\[data-mudu-id="(\d+)"\]/) || String(selector || "").match(/\[data-mudu-id="(\d+)"\]/);
+    if (idMatch) {
+      const id = Number(idMatch[1]);
+      const label = lastBrowserElementLabels.get(id);
+      const verb = fallbackAction === "fill" || raw.includes("输入") ? "输入" : "点击";
+      return label ? `${verb} [${id}] ${label}` : `${verb} [${id}]`;
+    }
+    return raw;
   }
 
   async function executeTool(name, rawArgs) {
@@ -1257,30 +1608,70 @@
       return await readLocalArticle(id);
     }
     if (name === "browse_webpage") {
-      if (!desktop) return { error: "网页 DOM 抓取仅在桌面端可用" };
+      if (!desktop) return { error: "内置浏览器仅在桌面端可用" };
       const url = String(args.url || "").trim();
       if (!url) return { error: "缺少目标网址 url" };
-      return await command("ai_dom_fetch", {
+      const res = await command("ai_dom_fetch", {
         url,
         selector: typeof args.selector === "string" && args.selector.trim() ? args.selector.trim() : null,
         waitMs: typeof args.waitMs === "number" ? args.waitMs : null,
         extractMode: typeof args.extractMode === "string" ? args.extractMode : null,
       });
+      if (res?.url) browserPreviewUrl = res.url;
+      if (res?.title) browserPreviewTitle = res.title;
+      return compactDomResultForLlm(res);
     }
     if (name === "dom_interact") {
-      if (!desktop) return { error: "网页 DOM 操作仅在桌面端可用" };
+      if (!desktop) return { error: "内置浏览器仅在桌面端可用" };
       const action = String(args.action || "").trim();
       if (!action) return { error: "缺少操作类型 action" };
-      return await command("ai_dom_interact", {
-        action,
-        selector: typeof args.selector === "string" && args.selector.trim() ? args.selector.trim() : null,
-        value: args.value != null ? String(args.value) : null,
-        extractSelector:
-          typeof args.extractSelector === "string" && args.extractSelector.trim()
-            ? args.extractSelector.trim()
-            : null,
-        waitMs: typeof args.waitMs === "number" ? args.waitMs : null,
-      });
+      const elemSel =
+        typeof args.elementId === "number" && Number.isFinite(args.elementId)
+          ? `[data-mudu-id="${Math.round(args.elementId)}"]`
+          : typeof args.selector === "string" && args.selector.trim()
+            ? args.selector.trim()
+            : null;
+      const scrollVal =
+        action === "scroll" && args.value == null
+          ? args.direction === "up"
+            ? "-650"
+            : args.direction === "top"
+              ? "-99999"
+              : args.direction === "bottom"
+                ? "0"
+                : "650"
+          : args.value != null
+            ? String(args.value)
+            : null;
+      let res;
+      try {
+        res = await command("ai_dom_interact", {
+          action: action === "snapshot" ? "query" : action,
+          selector: elemSel,
+          value: scrollVal,
+          extractSelector: null,
+          waitMs: typeof args.waitMs === "number" ? args.waitMs : 800,
+        });
+      } catch (err) {
+        if (String(errorMessage(err)).includes("超时")) {
+          res = await command("ai_dom_read_active", {
+            targetLabel: null,
+            selector: null,
+            extractMode: "readable",
+          });
+          if (res && !res.actionInfo) {
+            res.actionInfo = formatBrowserActionLabel("已点击并跳转至新页面", action, elemSel || "");
+          }
+        } else {
+          throw err;
+        }
+      }
+      if (res?.url) browserPreviewUrl = res.url;
+      if (res?.title) browserPreviewTitle = res.title;
+      if (res?.actionInfo) {
+        res.actionInfo = formatBrowserActionLabel(res.actionInfo, action, elemSel || "");
+      }
+      return compactDomResultForLlm(res);
     }
     if (name === "research_last30days") {
       if (!desktop) return { error: "全网 30 天深挖仅在桌面端可用" };
@@ -1354,8 +1745,9 @@
     conv.messages = [...conv.messages, userMsg, assistantMsg];
     const assistantIndex = conv.messages.length - 1;
     const runId = ++activeRunId;
-    activeAbort = new AbortController();
-    streaming = true;
+    const convAbort = new AbortController();
+    activeRuns = { ...activeRuns, [convId]: { runId, abort: convAbort } };
+    const isRunActive = () => activeRuns[convId]?.runId === runId;
     autoFollow = true;
     tokensPerSecond = null;
     const streamStarted = performance.now();
@@ -1373,8 +1765,8 @@
     const base = (config.baseUrl || "").trim().replace(/\/+$/, "");
 
     try {
-      for (let step = 0; step < 6; step++) {
-        if (runId !== activeRunId) break;
+      while (isRunActive()) {
+        if (!isRunActive()) break;
         const stepStarted = performance.now();
         const reqRecord = {
           id: `req-${Date.now()}-${requests.length + 1}`,
@@ -1413,7 +1805,7 @@
           config,
           loopMessages,
           (event) => {
-            if (runId !== activeRunId) return;
+            if (!isRunActive()) return;
             if (!event || typeof event !== "object") return;
             const current = conv.messages[assistantIndex];
             if (!current) return;
@@ -1444,10 +1836,10 @@
             }
           },
           AGENT_TOOLS,
-          activeAbort.signal,
+          convAbort.signal,
         );
 
-        if (runId !== activeRunId) break;
+        if (!isRunActive()) break;
 
         const stepElapsedMs = Math.round(performance.now() - stepStarted);
         totalModelMs += stepElapsedMs;
@@ -1522,7 +1914,7 @@
       }
     } catch (err) {
       const msg = errorMessage(err);
-      if (runId !== activeRunId) return;
+      if (!isRunActive()) return;
       const current = conv.messages[assistantIndex];
       if (current) {
         current.content = current.content
@@ -1539,10 +1931,10 @@
         onopenconfig?.();
       }
     } finally {
-      if (runId === activeRunId) {
-        streaming = false;
-        activeAbort = null;
-        scrollToBottom();
+      if (isRunActive()) {
+        const { [convId]: _removed, ...rest } = activeRuns;
+        activeRuns = rest;
+        if (activeConvId === convId) scrollToBottom();
       }
     }
   }
@@ -1557,7 +1949,6 @@
   function startNewConversation() {
     digestViewOpen = false;
     last30daysViewOpen = false;
-    if (streaming) stopGeneration();
     activePresetId = null;
     tokensPerSecond = null;
     if (activeConv.messages.length === 0) {
@@ -1573,7 +1964,6 @@
     digestViewOpen = false;
     last30daysViewOpen = false;
     if (id === activeConvId) return;
-    if (streaming) stopGeneration();
     activeConvId = id;
     activePresetId = null;
     tokensPerSecond = null;
@@ -1668,8 +2058,235 @@
     await sendPrompt(prompt);
   }
 
+  let editingConvId = $state("");
+  let editingConvTitle = $state("");
+
+  async function startRenameConversation(conv) {
+    editingConvId = conv.id;
+    editingConvTitle = conv.title || "新对话";
+    await tick();
+    const input = document.getElementById(`conv-rename-${conv.id}`);
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      input.select();
+    }
+  }
+
+  function commitRenameConversation() {
+    if (!editingConvId) return;
+    const clean = editingConvTitle.trim();
+    if (clean) {
+      conversations = conversations.map((c) =>
+        c.id === editingConvId ? { ...c, title: clean } : c,
+      );
+    }
+    editingConvId = "";
+    editingConvTitle = "";
+  }
+
+  function cancelRenameConversation() {
+    editingConvId = "";
+    editingConvTitle = "";
+  }
+
+  let browserLiveState = $state({
+    phase: "",
+    url: "",
+    title: "",
+    detail: "",
+    active: false,
+  });
+  let browserPreviewOpen = $state(false);
+  let browserPreviewUrl = $state("");
+  let browserPreviewTitle = $state("");
+  let browserPreviewEl = $state(/** @type {HTMLElement | null} */ (null));
+  let browserPreviewWidth = $state(
+    typeof localStorage !== "undefined"
+      ? Math.min(960, Math.max(320, Number(localStorage.getItem("mudu-ai-browser-width")) || 560))
+      : 560,
+  );
+  let browserPreviewResizing = $state(false);
+
+  function startBrowserPreviewResize(event) {
+    event.preventDefault();
+    browserPreviewResizing = true;
+    const handle = event.currentTarget;
+    handle.setPointerCapture?.(event.pointerId);
+    const startX = event.clientX;
+    const startW = browserPreviewWidth;
+    let rafId = 0;
+
+    const onMove = (e) => {
+      const dx = startX - e.clientX;
+      const maxW = Math.max(360, Math.min(1100, window.innerWidth - 360));
+      browserPreviewWidth = Math.round(Math.max(320, Math.min(maxW, startW + dx)));
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          syncBrowserPreviewRect(null);
+        });
+      }
+    };
+
+    const onUp = () => {
+      browserPreviewResizing = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      try {
+        localStorage.setItem("mudu-ai-browser-width", String(browserPreviewWidth));
+      } catch {}
+      syncBrowserPreviewRect(null);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  $effect(() => {
+    const shouldHide = !active;
+    if (!desktop || !browserPreviewOpen) return;
+    if (shouldHide) {
+      command("set_ai_dom_worker_preview", {
+        visible: false,
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 120,
+        url: null,
+      }).catch(() => {});
+    } else {
+      requestAnimationFrame(() => syncBrowserPreviewRect(null));
+    }
+  });
+
+  async function syncBrowserPreviewRect(targetUrl = null) {
+    if (!desktop || !browserPreviewOpen || !browserPreviewEl) return;
+    const rect = browserPreviewEl.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 40) return;
+    await command("set_ai_dom_worker_preview", {
+      visible: true,
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      url: targetUrl || null,
+    }).catch(() => {});
+  }
+
+  async function openBrowserPreview(url = "", title = "") {
+    const cleanUrl = String(url || browserPreviewUrl || browserLiveState.url || "").trim();
+    if (cleanUrl) browserPreviewUrl = cleanUrl;
+    if (title) browserPreviewTitle = title;
+    browserPreviewOpen = true;
+    await tick();
+    setTimeout(() => syncBrowserPreviewRect(cleanUrl || null), 120);
+  }
+
+  async function closeBrowserPreview() {
+    browserPreviewOpen = false;
+    if (!desktop) return;
+    await command("set_ai_dom_worker_preview", {
+      visible: false,
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 120,
+      url: null,
+    }).catch(() => {});
+  }
+
+  async function refreshBrowserPreview() {
+    if (!desktop) return;
+    await syncBrowserPreviewRect(browserPreviewUrl || null);
+  }
+
+  function cleanBrowserSnippet(raw) {
+    return String(raw || "")
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 140);
+  }
+
+  function parseBrowserCard(step) {
+    if (!step || (step.name !== "browse_webpage" && step.name !== "dom_interact")) return null;
+    let args = {};
+    let res = null;
+    try {
+      args = step.args ? JSON.parse(step.args) : {};
+    } catch {}
+    if (step.result && step.status === "done") {
+      try {
+        res = JSON.parse(step.result);
+      } catch {}
+    }
+    const url = String(res?.url || args?.url || browserLiveState.url || "").trim();
+    const title = String(res?.title || args?.url || browserLiveState.title || (step.name === "dom_interact" ? `页面操作：${args?.action || "交互"}` : "浏览器页面")).trim();
+    const snippet = cleanBrowserSnippet(res?.text || "");
+    const previewImage =
+      typeof res?.previewImage === "string" && /^https?:\/\//i.test(res.previewImage)
+        ? res.previewImage
+        : "";
+    const linksCount = Array.isArray(res?.links) ? res.links.length : 0;
+    const actionInfo = String(res?.actionInfo || (step.name === "dom_interact" ? `操作：${args?.action || ""}${args?.selector ? ` (${args.selector})` : ""}` : `打开：${url}`)).trim();
+    const statusText =
+      step.status === "running"
+        ? browserLiveState.detail || (step.name === "dom_interact" ? "正在操作网页…" : "正在打开网页…")
+        : step.status === "error"
+          ? "浏览失败"
+          : `已完成 · ${title}`;
+    return { url, title, snippet, previewImage, linksCount, actionInfo, statusText, status: step.status, rawResult: step.result || "" };
+  }
+
+  function summarizeToolSteps(steps) {
+    const list = Array.isArray(steps) ? steps : [];
+    const browserSteps = [];
+    const otherSteps = [];
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      const card = parseBrowserCard(s);
+      if (card) {
+        browserSteps.push({ step: s, index: i, card });
+      } else {
+        otherSteps.push({ step: s, index: i });
+      }
+    }
+    if (browserSteps.length === 0) {
+      return { browserGroup: null, otherSteps };
+    }
+    const latest = browserSteps[browserSteps.length - 1];
+    const running = browserSteps.some((b) => b.card.status === "running");
+    const hasError = latest.card.status === "error";
+    const statusText = running
+      ? browserLiveState.detail || latest.card.statusText
+      : hasError
+        ? "浏览遇到问题"
+        : `已完成 · ${latest.card.title}`;
+    return {
+      browserGroup: {
+        count: browserSteps.length,
+        running,
+        hasError,
+        latest: latest.card,
+        statusText,
+        items: browserSteps,
+      },
+      otherSteps,
+    };
+  }
+
   function deleteConversation(id) {
-    if (streaming && id === activeConvId) stopGeneration();
+    if (activeRuns[id]) stopGeneration(id);
+    if (editingConvId === id) cancelRenameConversation();
     const remaining = conversations.filter((c) => c.id !== id);
     if (remaining.length === 0) {
       const fresh = createConversation("新对话");
@@ -1911,7 +2528,13 @@
 
 <svelte:window onclick={handleWindowClick} />
 
-<section class="ai-page" aria-label="AI 工作台">
+<section
+  class="ai-page"
+  class:has-browser-preview={browserPreviewOpen}
+  class:is-preview-resizing={browserPreviewResizing}
+  style={`--browser-preview-w: ${browserPreviewWidth}px;`}
+  aria-label="AI 工作台"
+>
   <aside class="ai-sidebar" aria-label="对话预设">
     <button
       type="button"
@@ -1937,14 +2560,14 @@
           <Zap size={14} />
           <strong>最近看点</strong>
         </span>
-        <span class="digest-status-dot" class:running={digestRunning} class:enabled={digestState.enabled}></span>
+        <span class="digest-status-dot" class:running={digestRunning} class:enabled={scheduleEnabled}></span>
       </div>
       <span class="digest-nav-sub">
         {digestRunning
           ? "正在自动生成简报…"
-          : digestState.reports.length > 0
-            ? `${digestState.reports.length} 期 · ${formatDigestTime(digestState.lastRunAt)}`
-            : digestState.enabled
+          : activeFolderReports.length > 0
+            ? `${activeFolderReports.length} 期 · ${formatDigestTime(activeFolderReports[0].createdAt)}`
+            : scheduleEnabled
               ? "自动定时简报已开启"
               : "定时简报已暂停"}
       </span>
@@ -1973,27 +2596,65 @@
       </span>
     </button>
 
-    {#if conversations.some((c) => c.messages.length > 0)}
-      <div class="preset-section-label">历史会话（独立上下文）</div>
+    {#if conversations.length > 0}
+      <div class="preset-section-label">会话列表</div>
       <div class="conv-list">
-        {#each conversations.filter((c) => c.messages.length > 0) as conv (conv.id)}
+        {#each conversations as conv (conv.id)}
           <div class="conv-item" class:active={conv.id === activeConvId}>
-            <button
-              type="button"
-              class="conv-select"
-              onclick={() => switchConversation(conv.id)}
-            >
-              <strong>{conv.title}</strong>
-              <small>{conv.messages.length} 条消息</small>
-            </button>
-            <button
-              type="button"
-              class="conv-del"
-              title="删除该会话"
-              onclick={() => deleteConversation(conv.id)}
-            >
-              ×
-            </button>
+            {#if editingConvId === conv.id}
+              <input
+                id={`conv-rename-${conv.id}`}
+                type="text"
+                class="conv-rename-input"
+                bind:value={editingConvTitle}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitRenameConversation();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    cancelRenameConversation();
+                  }
+                }}
+                onblur={commitRenameConversation}
+              />
+            {:else}
+              <button
+                type="button"
+                class="conv-select"
+                title={conv.title}
+                onclick={() => switchConversation(conv.id)}
+              >
+                <strong>{conv.title.length > 16 ? `${conv.title.slice(0, 16)}…` : conv.title}</strong>
+                <small>
+                  {#if activeRuns[conv.id]}
+                    <span class="conv-running-dot"></span>后台生成中…
+                  {:else}
+                    {conv.messages.length > 0 ? `${conv.messages.length} 条消息` : "空对话"}
+                  {/if}
+                </small>
+              </button>
+              <div class="conv-actions">
+                <button
+                  type="button"
+                  class="conv-act"
+                  title="重命名"
+                  aria-label="重命名会话"
+                  onclick={() => startRenameConversation(conv)}
+                >
+                  <Pencil size={12} />
+                </button>
+                <button
+                  type="button"
+                  class="conv-act del"
+                  title="删除该会话"
+                  aria-label="删除会话"
+                  onclick={() => deleteConversation(conv.id)}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            {/if}
           </div>
         {/each}
       </div>
@@ -2016,10 +2677,31 @@
         </div>
 
         <div class="digest-toolbar-right">
-          <label class="digest-switch" title="开启或暂停后台定时自动生成">
-            <input type="checkbox" bind:checked={digestState.enabled} />
+          {#if desktop}
+            <div class="digest-interval-tabs" role="group" aria-label="简报来源">
+              <button type="button" class="digest-int-btn" class:active={useDailyBriefing}
+                disabled={!dailyReady || digestRunning}
+                onclick={() => updateDailyPreferences({ selected: true })}>早晚简报</button>
+              <button type="button" class="digest-int-btn" class:active={!useDailyBriefing}
+                disabled={!dailyReady || digestRunning}
+                onclick={() => updateDailyPreferences({ selected: false })}>订阅简报</button>
+            </div>
+          {/if}
+          <label class="digest-switch" title="开启或暂停当前简报的定时生成">
+            {#if useDailyBriefing}
+              <input type="checkbox" checked={dailyState.enabled} disabled={!dailyReady}
+                onchange={(event) => updateDailyPreferences({ enabled: event.currentTarget.checked })} />
+            {:else}
+              <input type="checkbox" bind:checked={digestState.enabled} />
+            {/if}
             <span>定时</span>
           </label>
+          {#if useDailyBriefing}
+            <span class="digest-meta-time" title="暮读运行时检查，重新打开时最多补跑最近一场">
+              北京时间 08:00 / 18:00
+              {#if dailyState.enabled}<span> · 下次 {formatBeijingTime(briefingSlots(digestClock).next).slice(5)}</span>{/if}
+            </span>
+          {:else}
           <div class="digest-interval-tabs" role="group" aria-label="自动生成周期">
             {#each BRIEFING_INTERVALS as opt (opt.minutes)}
               <button
@@ -2033,11 +2715,12 @@
           <span class="digest-meta-time" title={`上次：${formatDigestTime(digestState.lastRunAt)} · 下次：${formatNextDigestTime(digestState.lastRunAt, digestState.intervalMinutes)}`}>
             上次 {formatDigestTime(digestState.lastRunAt)} · 下次 {formatNextDigestTime(digestState.lastRunAt, digestState.intervalMinutes)}
           </span>
+          {/if}
           <button
             type="button"
             class="ai-btn digest-run-btn"
-            disabled={digestRunning}
-            onclick={() => generateDigestReport("manual")}
+            disabled={digestRunning || (useDailyBriefing && !dailyReady)}
+            onclick={() => useDailyBriefing ? generateDailyBriefing("manual") : generateDigestReport("manual")}
           >
             <RefreshCw size={14} class={digestRunning ? "spin" : ""} />
             <span>{digestRunning ? `生成中 (${digestProgressChars}字)` : "立即生成"}</span>
@@ -2045,7 +2728,18 @@
         </div>
       </div>
 
-      {#if digestState.lastError}
+      {#if useDailyBriefing}
+        <div class="digest-meta-time" style="padding: 6px 12px">
+          央视新闻 · Hugging Face · GitHub · LINUX DO · Hacker News
+          {#if !dailyReady}
+            <span> · 正在读取简报设置</span>
+          {:else if !dailyModelReady()}
+            <span> · 配置 AI 模型后运行</span>
+          {:else if dailyState.status}
+            <span> · {formatBeijingTime(dailyState.lastCheckedAt).slice(5)} {dailyState.status}</span>
+          {/if}
+        </div>
+      {:else if digestState.lastError}
         <div class="digest-error-bar">最近生成异常：{digestState.lastError}</div>
       {/if}
 
@@ -2463,27 +3157,6 @@
       </div>
 
       <div class="ai-header-actions">
-        {#if desktop}
-          <button
-            class="ai-btn"
-            disabled={ragSyncing}
-            onclick={handleSyncRagIndex}
-            title="增量构建本地 BGE-small-zh-v1.5 向量与 BM25 混合索引"
-          >
-            {#if ragSyncing}
-              <LoaderCircle size={14} class="spin" />
-            {:else}
-              <Layers size={14} />
-            {/if}
-            <span>
-              {ragSyncing
-                ? "索引中…"
-                : ragStatus
-                  ? `BGE 索引 (${ragStatus.indexedEntries}/${ragStatus.totalEntries})`
-                  : "构建 BGE 索引"}
-            </span>
-          </button>
-        {/if}
         <button
           class="ai-btn"
           class:active={inspectorOpen}
@@ -2567,8 +3240,64 @@
             {/if}
 
             {#if msg.toolSteps && msg.toolSteps.length > 0}
+              {@const grouped = summarizeToolSteps(msg.toolSteps)}
               <div class="tool-steps">
-                {#each msg.toolSteps as t, i (`${t.name}-${i}`)}
+                {#if grouped.browserGroup}
+                  {@const bg = grouped.browserGroup}
+                  <div class="muse-browser-card" class:is-running={bg.running} class:is-error={bg.hasError}>
+                    <div class="muse-bc-head">
+                      <span class="muse-bc-icon" class:running={bg.running}>
+                        {#if bg.running}
+                          <LoaderCircle size={15} class="spin" />
+                        {:else}
+                          <Globe size={15} />
+                        {/if}
+                      </span>
+                      <div class="muse-bc-meta">
+                        <strong>浏览器 <small class="muse-bc-count">共 {bg.count} 步</small></strong>
+                        <span>{bg.statusText}</span>
+                      </div>
+                    </div>
+                    <div class="muse-bc-preview">
+                      {#if bg.latest.url}
+                        <div class="muse-bc-url">{bg.latest.url}</div>
+                      {/if}
+                      {#if bg.latest.actionInfo}
+                        <div class="muse-bc-action">{bg.latest.actionInfo}</div>
+                      {/if}
+                      {#if bg.latest.snippet}
+                        <p class="muse-bc-snippet">{bg.latest.snippet}{bg.latest.snippet.length >= 140 ? "…" : ""}</p>
+                      {:else if bg.running}
+                        <p class="muse-bc-snippet">AI 正在小窗浏览器中实时查看该页面…</p>
+                      {:else if bg.hasError}
+                        <p class="muse-bc-snippet err">{bg.latest.rawResult || "页面打开或读取失败"}</p>
+                      {/if}
+                      {#if bg.count > 1}
+                        <details class="muse-bc-steps">
+                          <summary>查看 {bg.count} 步操作记录</summary>
+                          <ol>
+                            {#each bg.items as item (`bstep-${item.index}`)}
+                              <li>{item.card.actionInfo || item.card.title}</li>
+                            {/each}
+                          </ol>
+                        </details>
+                      {/if}
+                    </div>
+                    <button
+                      type="button"
+                      class="muse-bc-btn"
+                      onclick={() =>
+                        browserPreviewOpen && browserPreviewUrl === bg.latest.url
+                          ? closeBrowserPreview()
+                          : openBrowserPreview(bg.latest.url, bg.latest.title)}
+                    >
+                      <span>{browserPreviewOpen && browserPreviewUrl === bg.latest.url ? "收起右侧浏览器" : "在右侧打开浏览器"}</span>
+                    </button>
+                  </div>
+                {/if}
+                {#each grouped.otherSteps as entry (`${entry.step.name}-${entry.index}`)}
+                  {@const t = entry.step}
+                  {@const i = entry.index}
                   <div
                     class="tool-card"
                     class:is-expanded={t.expanded}
@@ -3090,11 +3819,54 @@
   </aside>
   </div>
   {/if}
+
+  {#if browserPreviewOpen}
+    <div
+      class="muse-preview-resizer"
+      class:dragging={browserPreviewResizing}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="拖动调节聊天与右侧浏览器宽度"
+      onpointerdown={startBrowserPreviewResize}
+    ></div>
+    <div class="muse-preview-overlay" role="dialog" aria-label="AI 浏览器实时预览">
+      <div class="muse-preview-drawer">
+        <div class="muse-preview-bar">
+          <span class="muse-preview-badge">
+            <Globe size={13} />
+            <span>{browserLiveState.active ? "正在浏览" : "实时预览"}</span>
+          </span>
+          <span class="muse-preview-url" title={browserPreviewUrl}>{browserPreviewUrl || "等待 AI 打开网页…"}</span>
+          <div class="muse-preview-actions">
+            <button type="button" class="muse-preview-icon" title="刷新当前页" onclick={refreshBrowserPreview}>
+              <RefreshCw size={13} />
+            </button>
+            {#if browserPreviewUrl}
+              <button type="button" class="muse-preview-icon" title="外部浏览器打开" onclick={() => openExternalUrl(browserPreviewUrl)}>
+                <ExternalLink size={13} />
+              </button>
+            {/if}
+            <button type="button" class="muse-preview-icon" title="关闭预览" onclick={closeBrowserPreview}>
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+        <div class="muse-preview-host" bind:this={browserPreviewEl}>
+          {#if !desktop}
+            <div class="muse-preview-empty">桌面端可在此实时操作与查看真实网页</div>
+          {:else if !browserPreviewUrl}
+            <div class="muse-preview-empty">等待 AI 打开目标页面…</div>
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
 </section>
 
 {#if inspectorOpen}
   <RequestInspector
     {requests}
+    rightInset={browserPreviewOpen ? browserPreviewWidth + 16 : 0}
     title={messages[0]?.content?.slice(0, 28) || "AI 订阅总结"}
     onclose={() => (inspectorOpen = false)}
   />
@@ -3108,6 +3880,38 @@
     grid-template-columns: var(--sidebar-w, 210px) minmax(0, 1fr);
     background: var(--background);
     overflow: hidden;
+  }
+  .ai-page.has-browser-preview {
+    grid-template-columns: var(--sidebar-w, 210px) minmax(280px, 1fr) 8px var(--browser-preview-w, 560px);
+  }
+  .ai-page.is-preview-resizing {
+    cursor: col-resize;
+    user-select: none;
+  }
+  .muse-preview-resizer {
+    width: 8px;
+    height: 100%;
+    cursor: col-resize;
+    position: relative;
+    z-index: 6;
+    background: transparent;
+    transition: background-color 140ms ease;
+  }
+  .muse-preview-resizer::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: var(--border);
+    transition: background-color 140ms ease, width 140ms ease, left 140ms ease;
+  }
+  .muse-preview-resizer:hover::after,
+  .muse-preview-resizer.dragging::after {
+    left: 2px;
+    width: 4px;
+    background: var(--hub-accent, #10b981);
   }
   .ai-sidebar {
     display: flex;
@@ -3148,12 +3952,17 @@
   }
   .conv-list {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
+    min-width: 0;
   }
   .conv-item {
     display: flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
     border-radius: var(--radius-md);
     padding-right: 4px;
     transition: background-color var(--motion-duration-fast) var(--motion-ease);
@@ -3166,15 +3975,18 @@
     color: var(--hub-accent);
   }
   .conv-select {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 7px 10px;
+    padding: 7px 6px 7px 10px;
     text-align: left;
   }
   .conv-select strong {
+    display: block;
+    width: 100%;
     font-size: 12px;
     font-weight: 500;
     overflow: hidden;
@@ -3184,21 +3996,271 @@
   .conv-select small {
     font-size: 10px;
     color: var(--muted-foreground);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
-  .conv-del {
+  .conv-running-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #10b981;
+    display: inline-block;
+    animation: convPulse 1.2s ease-in-out infinite;
+  }
+  @keyframes convPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+  .conv-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 2px;
+    opacity: 0.75;
+    transition: opacity var(--motion-duration-fast) var(--motion-ease);
+  }
+  .conv-item:hover .conv-actions,
+  .conv-item.active .conv-actions {
+    opacity: 1;
+  }
+  .conv-act {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 22px;
     height: 22px;
     border-radius: var(--radius-sm);
     color: var(--muted-foreground);
-    font-size: 14px;
-    opacity: 0;
-    transition: opacity var(--motion-duration-fast) var(--motion-ease), color var(--motion-duration-fast) var(--motion-ease);
+    transition: color var(--motion-duration-fast) var(--motion-ease), background-color var(--motion-duration-fast) var(--motion-ease);
   }
-  .conv-item:hover .conv-del {
-    opacity: 1;
+  .conv-act:hover {
+    background: var(--background);
+    color: var(--foreground);
   }
-  .conv-del:hover {
+  .conv-act.del:hover {
     color: var(--destructive);
+  }
+  .conv-rename-input {
+    flex: 1;
+    min-width: 0;
+    margin: 4px 4px 4px 8px;
+    padding: 4px 7px;
+    font-size: 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--hub-accent);
+    background: var(--background);
+    color: var(--foreground);
+    outline: none;
+  }
+  .muse-browser-card {
+    width: min(100%, 420px);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+  .muse-browser-card.is-running {
+    border-color: rgba(69, 185, 137, 0.55);
+  }
+  .muse-browser-card.is-error {
+    border-color: rgba(239, 68, 68, 0.45);
+  }
+  .muse-bc-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .muse-bc-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(69, 185, 137, 0.16);
+    color: #45b989;
+    flex-shrink: 0;
+  }
+  .muse-bc-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+  }
+  .muse-bc-meta strong {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .muse-bc-meta span {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .muse-bc-preview {
+    padding: 10px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .muse-bc-url {
+    font-size: 11px;
+    color: var(--hub-accent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .muse-bc-action {
+    font-size: 11.5px;
+    color: var(--foreground);
+    font-weight: 500;
+  }
+  .muse-bc-snippet {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .muse-bc-snippet.err {
+    color: #f87171;
+  }
+  .muse-bc-btn {
+    width: 100%;
+    padding: 8px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color var(--motion-duration-fast) var(--motion-ease), border-color var(--motion-duration-fast) var(--motion-ease);
+  }
+  .muse-bc-btn:hover {
+    background: var(--accent);
+    border-color: var(--hub-accent);
+  }
+  .muse-bc-count {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    margin-left: 4px;
+  }
+  .muse-bc-steps {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+  .muse-bc-steps summary {
+    cursor: pointer;
+    user-select: none;
+  }
+  .muse-bc-steps ol {
+    margin: 4px 0 0;
+    padding-left: 16px;
+    display: grid;
+    gap: 2px;
+  }
+  .muse-bc-steps li {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .muse-preview-overlay {
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    overflow: hidden;
+  }
+  .muse-preview-drawer {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--card);
+    border-left: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .muse-preview-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 42px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .muse-preview-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(69, 185, 137, 0.16);
+    color: #45b989;
+    font-size: 11px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .muse-preview-url {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .muse-preview-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .muse-preview-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+  }
+  .muse-preview-icon:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+  .muse-preview-host {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    background: #171717;
+  }
+  .muse-preview-empty {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    color: var(--muted-foreground);
+    padding: 24px;
+    text-align: center;
   }
   .ai-container {
     width: 100%;

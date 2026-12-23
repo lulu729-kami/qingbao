@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-ai-dom-worker-preview"
+description = "Enables the set_ai_dom_worker_preview command without any pre-configured scope."
+commands.allow = ["set_ai_dom_worker_preview"]
+
+[[permission]]
+identifier = "deny-set-ai-dom-worker-preview"
+description = "Denies the set_ai_dom_worker_preview command without any pre-configured scope."
+commands.deny = ["set_ai_dom_worker_preview"]

@@ -23,6 +23,7 @@
     Sun,
     Trash2,
     Video,
+    Workflow,
     X,
   } from "lucide-svelte";
   import { command, dataReady, desktop, errorMessage, subscribeToLibrary } from "./lib/api.js";
@@ -37,6 +38,7 @@
   import Toast from "./lib/components/ui/Toast.svelte";
   import Overview from "./lib/components/Overview.svelte";
   import AiSummary from "./lib/components/AiSummary.svelte";
+  import AutomationPage from "./lib/components/AutomationPage.svelte";
   import AiDockPanel from "./lib/components/AiDockPanel.svelte";
   import LinuxdoWeb from "./lib/components/LinuxdoWeb.svelte";
   import EmbeddedSiteWeb from "./lib/components/EmbeddedSiteWeb.svelte";
@@ -108,14 +110,43 @@
   let floatingCtx = $state(readFloatingContext());
   let settingsTab = $state("ai");
 
-  let dbSettingsLoaded = false;
+  let dbSettingsLoaded = $state(false);
+  let lastSyncedAiStore = "";
+
+  function isPlaceholderAiStore(raw) {
+    if (!raw || typeof raw !== "string") return true;
+    try {
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed?.providers) ? parsed.providers : [];
+      if (list.length === 0) return true;
+      if (list.length > 1) return false;
+      const p = list[0] || {};
+      return (
+        !String(p.apiKey || "").trim() &&
+        p.name === "OpenAI" &&
+        String(p.baseUrl || "").replace(/\/+$/, "") === "https://api.openai.com/v1" &&
+        p.activeModel === "gpt-4o-mini" &&
+        !String(p.systemPrompt || "").trim()
+      );
+    } catch {
+      return true;
+    }
+  }
+
   $effect(() => {
-    saveAiStore(aiStore);
-    if (desktop && !isAiFloating && dbSettingsLoaded) {
-      command("set_app_setting", {
-        key: "mudu-ai-store-v1",
-        value: JSON.stringify(aiStore),
-      }).catch(() => {});
+    const serialized = JSON.stringify(aiStore);
+    if (desktop && !isAiFloating) {
+      if (!dbSettingsLoaded) return;
+      saveAiStore(aiStore);
+      if (serialized !== lastSyncedAiStore) {
+        lastSyncedAiStore = serialized;
+        command("set_app_setting", {
+          key: "mudu-ai-store-v1",
+          value: serialized,
+        }).catch(() => {});
+      }
+    } else {
+      saveAiStore(aiStore);
     }
   });
   let importInput = $state(/** @type {HTMLInputElement | null} */ (null));
@@ -928,9 +959,31 @@
       for (const key of keys) {
         const dbVal = typeof saved[key] === "string" ? saved[key] : "";
         const localVal = localStorage.getItem(key);
+        if (key === "mudu-ai-store-v1") {
+          const dbReal = Boolean(dbVal) && !isPlaceholderAiStore(dbVal);
+          const localReal = Boolean(localVal) && !isPlaceholderAiStore(localVal);
+          if (dbReal) {
+            if (localVal !== dbVal) {
+              localStorage.setItem(key, dbVal);
+            }
+            lastSyncedAiStore = dbVal;
+            restoredAi = true;
+          } else if (localReal) {
+            lastSyncedAiStore = localVal;
+            if (localVal !== dbVal) {
+              command("set_app_setting", { key, value: localVal }).catch(() => {});
+            }
+          } else if (typeof saved["mudu-ai-config-v1"] === "string" && saved["mudu-ai-config-v1"]) {
+            // Fall back to legacy single-provider config stored in SQLite.
+            localStorage.removeItem(key);
+            localStorage.setItem("mudu-ai-config-v1", saved["mudu-ai-config-v1"]);
+            restoredAi = true;
+          }
+          continue;
+        }
         if (dbVal && !localVal) {
           localStorage.setItem(key, dbVal);
-          if (key === "mudu-ai-store-v1" || key === "mudu-ai-config-v1") restoredAi = true;
+          if (key === "mudu-ai-config-v1") restoredAi = true;
           if (key === "mudu-overview-v1") restoredOverview = true;
           if (key === "mudu-web-bookmarks-v1") restoredBookmarks = true;
           if (key === "mudu-theme") {
@@ -944,7 +997,10 @@
           command("set_app_setting", { key, value: localVal }).catch(() => {});
         }
       }
-      if (restoredAi) aiStore = loadAiStore();
+      if (restoredAi) {
+        aiStore = loadAiStore();
+        lastSyncedAiStore = JSON.stringify(aiStore);
+      }
       if (restoredOverview) overviewLayout = loadOverview();
       if (restoredBookmarks) webBookmarks = loadBookmarks();
     } catch {}
@@ -1057,6 +1113,11 @@
         aria-pressed={overviewLayout.mode === "ai"}
         onclick={() => setDisplayMode("ai")}>
         <Sparkles size={14} /><span>AI</span>
+      </button>
+      <button class:active={overviewLayout.mode === "automation"}
+        aria-pressed={overviewLayout.mode === "automation"}
+        onclick={() => setDisplayMode("automation")}>
+        <Workflow size={14} /><span>自动化</span>
       </button>
     </nav>
     <div class="workspace-actions">
@@ -1409,6 +1470,21 @@
         onbookmarktoggle={handleToggleBookmark}
         onopenconfig={() => openSettings("ai")}
         onnotify={notify}
+      />
+    </div>
+
+    <div
+      class="stage-layer automation-layer"
+      class:is-active={overviewLayout.mode === "automation"}
+      inert={overviewLayout.mode !== "automation"}
+    >
+      <AutomationPage
+        {desktop}
+        active={overviewLayout.mode === "automation"}
+        bind:aiStore
+        onopenconfig={() => openSettings("ai")}
+        onnotify={notify}
+        onopenurl={(url) => (desktop ? command("open_external", { url }).catch(() => window.open(url, "_blank", "noopener")) : window.open(url, "_blank", "noopener"))}
       />
     </div>
   </div>

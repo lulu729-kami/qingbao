@@ -13,8 +13,8 @@ fn main() {
                 "show_custom_site", "position_custom_site", "set_custom_site_visible", "custom_site_nav", "custom_site_translate", "fetch_url_preview",
                 "report_embedded_translation", "import_opml", "export_opml",
                 "backup_library", "get_app_info", "translate_html",
-                "ai_chat_stream", "ai_list_models", "test_flaresolverr",
-                "run_last30days_research",
+                "ai_chat_stream", "ai_list_models", "set_ai_dom_worker_preview", "browser_agent_action", "test_flaresolverr",
+                "run_last30days_research", "fetch_briefing_sources",
             ]),
         ),
     )

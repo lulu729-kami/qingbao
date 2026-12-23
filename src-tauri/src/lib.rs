@@ -1,6 +1,8 @@
 mod db;
 mod dom_agent;
 mod bilibili_rank;
+mod browser_agent;
+mod daily_briefing;
 mod newshub;
 mod ai;
 mod cctv;
@@ -1322,6 +1324,38 @@ async fn ai_dom_interact(
 }
 
 #[tauri::command]
+async fn set_ai_dom_worker_preview(
+    app: AppHandle,
+    dom_state: State<'_, dom_agent::DomAgentState>,
+    visible: bool,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    url: Option<String>,
+) -> Result<(), String> {
+    dom_agent::set_worker_preview(
+        &app,
+        &dom_state,
+        visible,
+        x,
+        y,
+        width,
+        height,
+        url.as_deref(),
+    )
+}
+
+#[tauri::command]
+async fn browser_agent_action(
+    app: AppHandle,
+    agent_state: State<'_, browser_agent::BrowserAgentState>,
+    payload: serde_json::Value,
+) -> Result<browser_agent::BrowserAgentResult, String> {
+    browser_agent::run_action(&app, &agent_state, payload).await
+}
+
+#[tauri::command]
 async fn toggle_ai_floating(app: AppHandle) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("ai-floating") {
         let visible = win.is_visible().unwrap_or(false);
@@ -1783,7 +1817,7 @@ mod rank_acl_tests {
     fn packaged_context_grants_rank_to_main_but_not_embedded_pages() {
         let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
         let authority = context.runtime_authority_mut();
-        for command in ["get_bilibili_rank", "get_library", "update_subscription", "ai_chat_stream", "has_linuxdo_boards", "test_flaresolverr"] {
+        for command in ["get_bilibili_rank", "get_library", "update_subscription", "ai_chat_stream", "has_linuxdo_boards", "test_flaresolverr", "fetch_briefing_sources"] {
             assert!(authority.resolve_access(command, "main", "main", &tauri::ipc::Origin::Local).is_some(), "main lost access to {command}");
             assert!(authority.resolve_access(command, "main", "site-embed", &tauri::ipc::Origin::Local).is_none(), "embedded webview gained {command}");
         }
@@ -1802,6 +1836,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_bilibili_rank,
             get_github_trending_metrics,
+            daily_briefing::fetch_briefing_sources,
             get_library,
             get_source_health,
             has_linuxdo_boards,
@@ -1841,6 +1876,8 @@ pub fn run() {
             ai_dom_fetch,
             ai_dom_read_active,
             ai_dom_interact,
+            set_ai_dom_worker_preview,
+            browser_agent_action,
             toggle_ai_floating,
             report_ai_dom_result,
             linuxdo::test_flaresolverr,
@@ -1871,6 +1908,7 @@ pub fn run() {
             app.manage(state.clone());
             app.manage(EmbeddedSiteVisibility::default());
             app.manage(dom_agent::DomAgentState::default());
+            app.manage(browser_agent::BrowserAgentState::default());
             if let Some(main_win) = app.get_webview_window("main") {
                 let handle = app.handle().clone();
                 main_win.on_window_event(move |event| {

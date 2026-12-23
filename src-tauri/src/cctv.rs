@@ -85,6 +85,21 @@ pub(crate) async fn fetch_source(
     last_modified: Option<&str>,
     allow_private: bool,
 ) -> Result<FetchResult, String> {
+    fetch_channel(url, etag, last_modified, allow_private, true).await
+}
+
+pub(crate) async fn fetch_headlines() -> Result<FetchResult, String> {
+    let (url, _) = resolve_source("news", None)?;
+    fetch_channel(&url, None, None, false, false).await
+}
+
+async fn fetch_channel(
+    url: &str,
+    etag: Option<&str>,
+    last_modified: Option<&str>,
+    allow_private: bool,
+    include_article_bodies: bool,
+) -> Result<FetchResult, String> {
     let resolved = network::validated_url(url)?;
     let callback = resolved
         .query_pairs()
@@ -127,7 +142,9 @@ pub(crate) async fn fetch_source(
             if entries.is_empty() {
                 return Err("央视新闻栏目暂时没有可用内容".into());
             }
-            hydrate_articles(&mut entries).await;
+            if include_article_bodies {
+                hydrate_articles(&mut entries).await;
+            }
             let entries = dedupe_by_title(entries);
             Ok(FetchResult::Updated {
                 url,

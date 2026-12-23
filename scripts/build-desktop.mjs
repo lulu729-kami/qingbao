@@ -27,7 +27,7 @@ run(path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), [
 
 const native = path.join(root, 'src-tauri', 'target', 'release', 'mudu.exe');
 const bytes = fs.readFileSync(native);
-for (const command of ['get_bilibili_rank', 'ai_recent_entries', 'update_subscription']) {
+for (const command of ['get_bilibili_rank', 'ai_recent_entries', 'update_subscription', 'fetch_briefing_sources']) {
   if (!bytes.includes(Buffer.from(command))) throw new Error(`Native build is missing ${command}`);
 }
 const base = path.join(root, 'handoff', 'reader-native-base.exe');
